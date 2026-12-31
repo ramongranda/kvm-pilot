@@ -427,7 +427,35 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         .build();
     win.set_child(Some(&sidebar));
     let stack = gtk::Stack::builder().vexpand(true).build();
-    outer.append(&stack);
+    let viewer = gtk::Overlay::builder().child(&stack).vexpand(true).build();
+    outer.append(&viewer);
+    let restore = gtk::Button::builder()
+        .label("Restaurar")
+        .action_name("win.fullscreen")
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Start)
+        .margin_top(8)
+        .visible(false)
+        .css_classes(["restore"])
+        .build();
+    viewer.add_overlay(&restore);
+
+    // Observe movement before WebKit handles it, without intercepting remote input.
+    let edge = gtk::EventControllerMotion::new();
+    edge.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let window = win.downgrade();
+    let button = restore.clone();
+    let on_move = move |_: &gtk::EventControllerMotion, _: f64, y: f64| {
+        if window.upgrade().is_some_and(|w| w.is_fullscreen()) {
+            // Keep the path from the edge to the button open while aiming.
+            button.set_visible(y <= 5.0 || (button.is_visible() && y <= 64.0));
+        }
+    };
+    edge.connect_enter(on_move.clone());
+    edge.connect_motion(on_move);
+    let button = restore.clone();
+    edge.connect_leave(move |_| button.set_visible(false));
+    viewer.add_controller(edge);
     let keep = gtk::CheckButton::with_label("Conectar al iniciar");
     keep.set_tooltip_text(Some("Conectar al iniciar con el último modo elegido"));
     keep.set_active(saved.is_some());
@@ -555,6 +583,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     let status = p.status.clone();
     let weak = Rc::downgrade(&p);
     win.connect_fullscreened_notify(move |window| {
+        restore.set_visible(false);
         if window.is_fullscreen()
             && let Some(p) = weak.upgrade()
         {
@@ -682,6 +711,7 @@ mod tests {
             bar.decoration_layout().as_deref(),
             Some(":minimize,maximize,close")
         );
+        #[track_caller]
         fn wait_for(condition: impl Fn() -> bool) {
             let start = std::time::Instant::now();
             let context = glib::MainContext::default();
@@ -692,11 +722,18 @@ mod tests {
             assert!(condition());
         }
         let status = home.last_child().unwrap();
-        let stack = home
-            .first_child()
-            .unwrap()
-            .downcast::<gtk::Stack>()
+        let stack = pilot.stack.clone();
+        let viewer = stack.parent().unwrap();
+        let restore = find(&viewer, "Restaurar").unwrap();
+        let edge = viewer
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .filter_map(|obj| obj.ok()?.downcast::<gtk::EventControllerMotion>().ok())
+            .next()
             .unwrap();
+        let hover = |y: f64| edge.emit_by_name::<()>("motion", &[&100.0f64, &y]);
+        hover(0.);
+        assert!(!restore.is_visible());
         let mut results = Results::from([
             ("NetBird".into(), vec![20000, 21000, 23000]),
             ("Tailscale".into(), vec![21000, 24800, 25000]),
@@ -803,8 +840,22 @@ mod tests {
                 && web.width() == win.width()
                 && web.width() > 0
         });
-        gtk::prelude::WidgetExt::activate_action(&win, "win.fullscreen", None).unwrap();
+        hover(1.);
+        assert!(restore.is_visible());
+        wait_for(|| {
+            hover(1.);
+            restore.is_mapped() && restore.width() > 0
+        });
+        hover(30.);
+        assert!(restore.is_visible());
+        assert_eq!(web.height(), win.height());
+        assert_eq!(web.width(), win.width());
+        hover(120.);
+        assert!(!restore.is_visible());
+        hover(0.);
+        restore.emit_clicked();
         wait_for(|| !win.is_fullscreen() && header.is_visible() && status.is_visible());
+        assert!(!restore.is_visible());
         web.load_html(r#"<div id="stream-box"><div id="video-wrapper" style="width:400px;height:200px"><canvas></canvas></div></div>
         <script>window.events=[];window.clicks=0;
         document.getElementById('stream-box').addEventListener('mousemove',e=>{if(!e.isTrusted){events.push(e.clientX);e.preventDefault()}});
