@@ -54,7 +54,33 @@ fn millis() -> u64 {
         .as_millis() as u64
 }
 
+fn countdown(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let seconds = seconds % 60;
+    if minutes >= 60 {
+        format!("{}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+#[test]
+fn countdown_formats_remaining_time() {
+    for (seconds, expected) in [
+        (0, "00:00"),
+        (59, "00:59"),
+        (60, "01:00"),
+        (3599, "59:59"),
+        (3600, "1:00:00"),
+        (28800, "8:00:00"),
+    ] {
+        assert_eq!(countdown(seconds), expected);
+    }
+}
+
 pub struct Motion {
+    pub clock: gtk::Label,
+    paused: Cell<bool>,
     pub menu: gtk::MenuButton,
     interval: gtk::SpinButton,
     duration: gtk::SpinButton,
@@ -95,6 +121,43 @@ impl Motion {
         }
     }
 
+    fn refresh(&self) {
+        let label = if self.paused.get() {
+            tr!(paused)
+        } else {
+            tr!(active)
+        };
+        self.feedback
+            .set_text(&tr!(remaining, self.clock.text(), label = label));
+    }
+
+    fn start_clock(&self, p: &Rc<Pilot>, run: u64, until: u64) {
+        self.clock.set_visible(true);
+        self.clock
+            .set_text(&countdown(until.saturating_sub(millis()).div_ceil(1000)));
+        self.refresh();
+        // Keep the display independent of WebKit round trips and poll delays.
+        let weak = Rc::downgrade(p);
+        glib::spawn_future_local(async move {
+            loop {
+                let left = until.saturating_sub(millis());
+                let Some(p) = weak.upgrade() else { break };
+                let m = &p.motion;
+                if m.generation.get() != run {
+                    break;
+                }
+                if left == 0 {
+                    m.stop(tr!(finished));
+                    break;
+                }
+                m.clock.set_text(&countdown(left.div_ceil(1000)));
+                m.refresh();
+                drop(p);
+                glib::timeout_future(Duration::from_millis((left - 1) % 1000 + 1)).await;
+            }
+        });
+    }
+
     pub fn new() -> Self {
         let menu = gtk::MenuButton::builder().visible(false).build();
         let body = gtk::Box::builder()
@@ -133,7 +196,15 @@ impl Motion {
         let toggle = gtk::Button::with_label(tr!(start));
         toggle.add_css_class("suggested-action");
         body.append(&toggle);
+        let clock = gtk::Label::builder()
+            .visible(false)
+            .tooltip_text(tr!(time_left))
+            .css_classes(["motion-clock"])
+            .build();
+        clock.update_property(&[gtk::accessible::Property::Label(tr!(time_left))]);
         let motion = Self {
+            clock,
+            paused: Cell::new(false),
             menu,
             fields,
             view: glib::WeakRef::new(),
@@ -180,6 +251,7 @@ impl Motion {
             self.view.set(None);
         }
         self.running.set(false);
+        self.clock.set_visible(false);
         self.indicate(Indicator::Idle);
         self.fields.set_sensitive(true);
         self.toggle.set_label(tr!(start));
@@ -248,17 +320,19 @@ impl Motion {
                 }
                 match result.as_str() {
                     "active" | "sent" | "pause" => {
-                        let (label, state) = if result == "pause" {
-                            (tr!(paused), Indicator::Paused)
+                        let paused = result == "pause";
+                        m.indicate(if paused {
+                            Indicator::Paused
                         } else {
-                            (tr!(active), Indicator::Running)
-                        };
-                        m.indicate(state);
-                        m.feedback.set_text(&tr!(
-                            remaining,
-                            until.saturating_sub(millis()).div_ceil(60_000),
-                            label = label
-                        ));
+                            Indicator::Running
+                        });
+                        let changed = m.paused.replace(paused) != paused;
+                        if first {
+                            m.menu.popdown();
+                            m.start_clock(&p, run, until);
+                        } else if changed {
+                            m.refresh();
+                        }
                     }
                     _ => {
                         m.stop(tr!(incompatible));

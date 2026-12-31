@@ -53,7 +53,7 @@ En la parte inferior del menú lateral, **Ayuda** reúne las instrucciones y los
 
 ## Movimiento automático del ratón remoto
 
-Con una sesión abierta, selecciona el modo de ratón absoluto en el GL-KVM. Abre el icono del ratón en la cabecera de KVM Pilot, escoge los ajustes y pulsa **Guardar e iniciar**. La aplicación recuerda los valores en el perfil y su historial. Cada sesión comienza con el movimiento desactivado.
+Con una sesión abierta, selecciona el modo de ratón absoluto en el GL-KVM. Abre el icono del ratón en la cabecera de KVM Pilot, escoge los ajustes y pulsa **Guardar e iniciar**. Al iniciar, el menú se cierra y la cabecera muestra una cuenta atrás que se actualiza cada segundo. El tiempo sigue corriendo durante las pausas por intervención manual. La aplicación recuerda los valores en el perfil y su historial. Cada sesión comienza con el movimiento desactivado.
 
 - **Mínimo** alterna entre dos posiciones separadas por dos píxeles del visor. Usa como referencia la última posición manual dentro de la imagen desde la activación o, si todavía no la hay, el centro. El primer movimiento puede desplazar el puntero al centro.
 - **Recorrido** sigue ocho posiciones de una elipse en la zona central, una por intervalo.

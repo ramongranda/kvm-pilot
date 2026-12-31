@@ -555,6 +555,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     header.pack_end(&fullscreen);
     let motion = motion::Motion::new();
     header.pack_end(&motion.menu);
+    header.pack_end(&motion.clock);
     let ai = gtk::Button::with_label(tr!(ai));
     let dashboard = dashboard::Dashboard::new(hosts, &keep, &ai, &stack);
     ai.set_sensitive(false);
@@ -879,7 +880,12 @@ mod tests {
             capture(win.upcast_ref(), "dark");
             pilot.motion.menu.set_visible(true);
             pilot.motion.indicate(motion::Indicator::Running);
+            pilot.fullscreen.set_visible(true);
+            pilot.motion.clock.set_text("1:29:59");
+            pilot.motion.clock.set_visible(true);
             capture(win.upcast_ref(), "mouse-dark");
+            pilot.motion.clock.set_visible(false);
+            pilot.fullscreen.set_visible(false);
             pilot.motion.indicate(motion::Indicator::Idle);
             pilot.motion.menu.set_visible(false);
             pilot.menu.set_active(true);
@@ -892,7 +898,12 @@ mod tests {
             capture(win.upcast_ref(), "light");
             pilot.motion.menu.set_visible(true);
             pilot.motion.indicate(motion::Indicator::Running);
+            pilot.fullscreen.set_visible(true);
+            pilot.motion.clock.set_text("29:59");
+            pilot.motion.clock.set_visible(true);
             capture(win.upcast_ref(), "mouse-light");
+            pilot.motion.clock.set_visible(false);
+            pilot.fullscreen.set_visible(false);
             pilot.motion.indicate(motion::Indicator::Idle);
             pilot.motion.menu.set_visible(false);
             pilot.menu.set_active(true);
@@ -1048,10 +1059,18 @@ mod tests {
         });
         assert!(pilot.motion.menu.label().is_none());
         assert!(pilot.motion.active());
+        let pop = pilot.motion.menu.popover().unwrap();
+        wait_for(|| !pop.is_visible());
+        assert!(pilot.motion.clock.is_visible());
+        let initial = pilot.motion.clock.text();
+        wait_for(|| pilot.motion.clock.text() != initial);
+        pilot.motion.menu.popup();
+        wait_for(|| pop.is_visible());
         find(pilot.motion.menu.upcast_ref(), tr!(stop))
             .unwrap()
             .emit_clicked();
         assert!(!pilot.motion.active());
+        assert!(!pilot.motion.clock.is_visible());
         assert!(!pilot.motion.menu.has_css_class("motion-on"));
         pilot.motion.menu.popdown();
         // Keep real desktop pointer movement out of the synthetic motion test.
