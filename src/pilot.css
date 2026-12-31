@@ -21,6 +21,7 @@ window.pilot { background: @window_bg_color; }
 .pilot menubutton.motion-on > button { background: #35dfbf; color: #042f30; font-weight: 700; }
 
 .pilot-panel { padding: 4px 12px 8px; }
-.pilot-panel .heading { margin: 6px 12px 2px; color: var(--accent-color); }
-.pilot-panel button { border-radius: 10px; }
+.pilot-panel .heading { margin: 6px 12px 2px; opacity: 0.72; font-size: 0.9em; }
+.pilot-panel button { border-radius: 5px; font-weight: 400; padding-left: 12px; }
+.pilot-panel button.accent { font-weight: 700; }
 .pilot-panel separator { margin: 4px 10px; }

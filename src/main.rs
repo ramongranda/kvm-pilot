@@ -126,12 +126,21 @@ struct Pilot {
     fullscreen: gtk::Button,
 }
 
-fn panel_button(text: &str) -> gtk::Button {
-    let button = gtk::Button::with_label(text);
-    if let Some(label) = button.child().and_downcast::<gtk::Label>() {
-        label.set_xalign(0.);
-        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    }
+fn panel_button(text: &str, icon: &str) -> gtk::Button {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let image = gtk::Image::from_icon_name(icon);
+    image.add_css_class("dim-label");
+    row.append(&image);
+    let label = gtk::Label::builder()
+        .label(text)
+        .xalign(0.)
+        .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    row.append(&label);
+    let button = gtk::Button::builder().child(&row).build();
+    button.add_css_class("flat");
+    button.update_property(&[gtk::accessible::Property::Label(text)]);
     button
 }
 
@@ -145,8 +154,14 @@ impl Pilot {
         }
         let book = self.profiles.borrow();
         for (i, item) in book.items.iter().enumerate() {
-            let b = panel_button(&item.name);
-            b.add_css_class("flat");
+            let b = panel_button(
+                &item.name,
+                if i == book.selected {
+                    "object-select-symbolic"
+                } else {
+                    "avatar-default-symbolic"
+                },
+            );
             if i == book.selected {
                 b.add_css_class("accent");
             }
@@ -166,8 +181,14 @@ impl Pilot {
         self.profile_list
             .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         for (label, new) in [("Editar perfil…", false), ("Nuevo perfil…", true)] {
-            let b = panel_button(label);
-            b.add_css_class("flat");
+            let b = panel_button(
+                label,
+                if new {
+                    "list-add-symbolic"
+                } else {
+                    "document-edit-symbolic"
+                },
+            );
             self.profile_list.append(&b);
             let weak = Rc::downgrade(self);
             b.connect_clicked(move |_| {
@@ -177,8 +198,7 @@ impl Pilot {
                 }
             });
         }
-        let certs = panel_button("Certificados…");
-        certs.add_css_class("flat");
+        let certs = panel_button("Certificados…", "security-high-symbolic");
         self.profile_list.append(&certs);
         let weak = Rc::downgrade(self);
         certs.connect_clicked(move |_| {
@@ -187,8 +207,7 @@ impl Pilot {
                 preferences::certificates(&p);
             }
         });
-        let history = panel_button("Historial del perfil…");
-        history.add_css_class("flat");
+        let history = panel_button("Historial del perfil…", "document-open-recent-symbolic");
         self.profile_list.append(&history);
         let weak = Rc::downgrade(self);
         history.connect_clicked(move |_| {
@@ -448,8 +467,14 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     p.profile_menu();
     p.dashboard.update(&profile);
     for name in std::iter::once(AUTO).chain(hosts.keys().map(String::as_str)) {
-        let item = panel_button(name);
-        item.add_css_class("flat");
+        let item = panel_button(
+            name,
+            if name == AUTO {
+                "network-transmit-receive-symbolic"
+            } else {
+                "network-vpn-symbolic"
+            },
+        );
         options.append(&item);
         for b in [p.dashboard.button(name), item] {
             let weak = Rc::downgrade(&p);
@@ -480,7 +505,14 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         }
     });
     for (label, forget) in [("Volver al inicio", false), ("Olvidar elección", true)] {
-        let b = panel_button(label);
+        let b = panel_button(
+            label,
+            if forget {
+                "edit-clear-symbolic"
+            } else {
+                "go-home-symbolic"
+            },
+        );
         options.append(&b);
         let weak = Rc::downgrade(&p);
         b.connect_clicked(move |_| {
@@ -616,7 +648,12 @@ mod tests {
         let header = win.titlebar().unwrap();
         fn find(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
             if let Some(b) = w.downcast_ref::<gtk::Button>()
-                && b.label().as_deref() == Some(label)
+                && (b.label().as_deref() == Some(label)
+                    || b.child()
+                        .and_downcast::<gtk::Box>()
+                        .and_then(|row| row.last_child())
+                        .and_downcast::<gtk::Label>()
+                        .is_some_and(|l| l.text() == label))
             {
                 return Some(b.clone());
             }
@@ -635,6 +672,9 @@ mod tests {
         assert!(pilot.sidebar.shows_sidebar());
         assert!(find(&home, "Conexión automática").is_some());
         assert!(find(&panel, "NetBird").is_some());
+        for name in ["Volver al inicio", "Olvidar elección", "NetBird"] {
+            assert!(find(&panel, name).unwrap().has_css_class("flat"));
+        }
         find(&panel, "Olvidar elección").unwrap().emit_clicked();
         assert!(!pilot.menu.is_active());
         let bar = header.downcast_ref::<gtk::HeaderBar>().unwrap();
