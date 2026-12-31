@@ -111,7 +111,7 @@ struct State {
 }
 struct Pilot {
     profiles: Rc<RefCell<config::Profiles>>,
-    profile_menu: gtk::MenuButton,
+    sidebar: adw::OverlaySplitView,
     profile_list: gtk::Box,
     dir: PathBuf,
     state: RefCell<State>,
@@ -120,10 +120,19 @@ struct Pilot {
     keep: gtk::CheckButton,
     status: gtk::Label,
     dashboard: dashboard::Dashboard,
-    menu: gtk::MenuButton,
+    menu: gtk::ToggleButton,
     ai: gtk::Button,
     motion: motion::Motion,
     fullscreen: gtk::Button,
+}
+
+fn panel_button(text: &str) -> gtk::Button {
+    let button = gtk::Button::with_label(text);
+    if let Some(label) = button.child().and_downcast::<gtk::Label>() {
+        label.set_xalign(0.);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    }
+    button
 }
 
 impl Pilot {
@@ -136,7 +145,7 @@ impl Pilot {
         }
         let book = self.profiles.borrow();
         for (i, item) in book.items.iter().enumerate() {
-            let b = gtk::Button::with_label(&item.name);
+            let b = panel_button(&item.name);
             b.add_css_class("flat");
             if i == book.selected {
                 b.add_css_class("accent");
@@ -145,7 +154,7 @@ impl Pilot {
             let weak = Rc::downgrade(self);
             b.connect_clicked(move |_| {
                 if let Some(p) = weak.upgrade() {
-                    p.profile_menu.popdown();
+                    p.sidebar.set_show_sidebar(false);
                     let result = p.profiles.borrow_mut().switch(&p.dir, i);
                     match result {
                         Ok(()) => p.apply_profile(),
@@ -157,34 +166,34 @@ impl Pilot {
         self.profile_list
             .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         for (label, new) in [("Editar perfil…", false), ("Nuevo perfil…", true)] {
-            let b = gtk::Button::with_label(label);
+            let b = panel_button(label);
             b.add_css_class("flat");
             self.profile_list.append(&b);
             let weak = Rc::downgrade(self);
             b.connect_clicked(move |_| {
                 if let Some(p) = weak.upgrade() {
-                    p.profile_menu.popdown();
+                    p.sidebar.set_show_sidebar(false);
                     preferences::edit(&p, new);
                 }
             });
         }
-        let certs = gtk::Button::with_label("Certificados…");
+        let certs = panel_button("Certificados…");
         certs.add_css_class("flat");
         self.profile_list.append(&certs);
         let weak = Rc::downgrade(self);
         certs.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.profile_menu.popdown();
+                p.sidebar.set_show_sidebar(false);
                 preferences::certificates(&p);
             }
         });
-        let history = gtk::Button::with_label("Historial del perfil…");
+        let history = panel_button("Historial del perfil…");
         history.add_css_class("flat");
         self.profile_list.append(&history);
         let weak = Rc::downgrade(self);
         history.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.profile_menu.popdown();
+                p.sidebar.set_show_sidebar(false);
                 preferences::history(&p)
             }
         });
@@ -255,7 +264,7 @@ impl Pilot {
             }
             self.dashboard.busy(true);
             self.menu.set_sensitive(false);
-            self.profile_menu.set_sensitive(false);
+            self.sidebar.set_enable_show_gesture(false);
             self.status.set_text("Comprobando GL-KVM…");
         }
         let this = self.clone();
@@ -277,7 +286,8 @@ impl Pilot {
     fn finish(&self, mode: String, watch: bool, result: Results) {
         self.motion.menu.set_sensitive(true);
         self.menu.set_sensitive(true);
-        self.profile_menu.set_sensitive(true);
+        self.sidebar
+            .set_enable_show_gesture(self.win.upgrade().is_some_and(|w| !w.is_fullscreen()));
         self.dashboard.busy(false);
         let mut st = self.state.borrow_mut();
         st.busy = false;
@@ -342,7 +352,7 @@ impl Pilot {
         self.status.set_text(&text);
     }
     fn choose(self: &Rc<Self>, name: String) {
-        self.menu.popdown();
+        self.sidebar.set_show_sidebar(false);
         self.measure(name, false);
     }
 }
@@ -363,29 +373,40 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     header.set_title_widget(Some(&brand));
     header.set_decoration_layout(Some(":minimize,maximize,close"));
     win.set_titlebar(Some(&header));
-    let menu = gtk::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
-        .tooltip_text("Cambiar conexión")
+    let menu = gtk::ToggleButton::builder()
+        .icon_name("sidebar-show-symbolic")
+        .tooltip_text("Conexiones y perfiles")
         .build();
-    menu.update_property(&[gtk::accessible::Property::Label("Cambiar conexión")]);
+    menu.update_property(&[gtk::accessible::Property::Label("Conexiones y perfiles")]);
     header.pack_start(&menu);
-    let profile_menu = gtk::MenuButton::builder().label("Perfiles").build();
-    let profile_list = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    let profile_scroll = gtk::ScrolledWindow::builder()
-        .child(&profile_list)
-        .min_content_width(196)
-        .max_content_height(360)
-        .propagate_natural_height(true)
+    let panel = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    panel.add_css_class("pilot-panel");
+    let options = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let profile_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    for (title, list) in [("Conexiones", &options), ("Perfiles", &profile_list)] {
+        let heading = gtk::Label::builder().label(title).xalign(0.).build();
+        heading.add_css_class("heading");
+        panel.append(&heading);
+        panel.append(list);
+    }
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&panel)
+        .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
-    let profile_popover = gtk::Popover::builder().child(&profile_scroll).build();
-    profile_menu.set_popover(Some(&profile_popover));
-    header.pack_start(&profile_menu);
-    let pop = gtk::Popover::new();
-    menu.set_popover(Some(&pop));
-    let options = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    pop.set_child(Some(&options));
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    win.set_child(Some(&outer));
+    let sidebar = adw::OverlaySplitView::builder()
+        .collapsed(true)
+        .show_sidebar(false)
+        .sidebar(&scroll)
+        .content(&outer)
+        .min_sidebar_width(250.)
+        .max_sidebar_width(320.)
+        .build();
+    menu.bind_property("active", &sidebar, "show-sidebar")
+        .bidirectional()
+        .sync_create()
+        .build();
+    win.set_child(Some(&sidebar));
     let stack = gtk::Stack::builder().vexpand(true).build();
     outer.append(&stack);
     let keep = gtk::CheckButton::with_label("Conectar al iniciar");
@@ -409,7 +430,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     ai.set_sensitive(false);
     let p = Rc::new(Pilot {
         profiles: Rc::new(RefCell::new(profiles)),
-        profile_menu,
+        sidebar,
         profile_list,
         dir,
         state: Default::default(),
@@ -427,7 +448,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     p.profile_menu();
     p.dashboard.update(&profile);
     for name in std::iter::once(AUTO).chain(hosts.keys().map(String::as_str)) {
-        let item = gtk::Button::with_label(name);
+        let item = panel_button(name);
         item.add_css_class("flat");
         options.append(&item);
         for b in [p.dashboard.button(name), item] {
@@ -459,12 +480,12 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         }
     });
     for (label, forget) in [("Volver al inicio", false), ("Olvidar elección", true)] {
-        let b = gtk::Button::with_label(label);
+        let b = panel_button(label);
         options.append(&b);
         let weak = Rc::downgrade(&p);
         b.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.menu.popdown();
+                p.sidebar.set_show_sidebar(false);
                 if forget {
                     p.keep.set_active(false)
                 }
@@ -483,7 +504,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
             let r = p.state.borrow().last.clone();
             p.dashboard.busy(true);
             p.menu.set_sensitive(false);
-            p.profile_menu.set_sensitive(false);
+            p.sidebar.set_enable_show_gesture(false);
             p.status.set_text("Consultando Ollama…");
             glib::spawn_future_local(async move {
                 let names = r.keys().cloned().collect::<Vec<_>>().join(" · ");
@@ -493,14 +514,25 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
                 p.status.set_text(&format!("{names}\n{answer}"));
                 p.dashboard.busy(false);
                 p.menu.set_sensitive(true);
-                p.profile_menu.set_sensitive(true);
+                p.sidebar
+                    .set_enable_show_gesture(p.win.upgrade().is_some_and(|w| !w.is_fullscreen()));
             });
         }
     });
     // Follow the compositor, including fullscreen changes requested by WebKit.
     let status = p.status.clone();
+    let weak = Rc::downgrade(&p);
     win.connect_fullscreened_notify(move |window| {
+        if window.is_fullscreen()
+            && let Some(p) = weak.upgrade()
+        {
+            p.sidebar.set_show_sidebar(false);
+        }
         let visible = !window.is_fullscreen();
+        if let Some(p) = weak.upgrade() {
+            p.sidebar
+                .set_enable_show_gesture(visible && p.menu.is_sensitive());
+        }
         header.set_visible(visible);
         status.set_visible(visible);
     });
@@ -597,10 +629,14 @@ mod tests {
             }
             None
         }
-        let home = win.child().unwrap();
+        let home = pilot.sidebar.content().unwrap();
+        let panel = pilot.sidebar.sidebar().unwrap();
+        pilot.menu.set_active(true);
+        assert!(pilot.sidebar.shows_sidebar());
         assert!(find(&home, "Conexión automática").is_some());
-        assert!(find(&header, "NetBird").is_some());
-        find(&header, "Olvidar elección").unwrap().emit_clicked();
+        assert!(find(&panel, "NetBird").is_some());
+        find(&panel, "Olvidar elección").unwrap().emit_clicked();
+        assert!(!pilot.menu.is_active());
         let bar = header.downcast_ref::<gtk::HeaderBar>().unwrap();
         assert_eq!(
             bar.decoration_layout().as_deref(),
@@ -654,11 +690,17 @@ mod tests {
             assert!(pilot.dashboard.auto.grab_focus());
             assert!(pilot.dashboard.auto.is_focus());
             capture(win.upcast_ref(), "dark");
+            pilot.menu.set_active(true);
+            capture(win.upcast_ref(), "drawer-dark");
+            pilot.menu.set_active(false);
             win.set_default_size(450, 520);
             style.set_color_scheme(adw::ColorScheme::ForceLight);
             results.insert("ZeroTier".into(), vec![]);
             pilot.finish(String::new(), false, results.clone());
             capture(win.upcast_ref(), "light");
+            pilot.menu.set_active(true);
+            capture(win.upcast_ref(), "drawer-light");
+            pilot.menu.set_active(false);
             pilot.dashboard.busy(true);
             pilot.status.set_text("Comprobando GL-KVM…");
             capture(win.upcast_ref(), "loading");
@@ -696,7 +738,7 @@ mod tests {
         alt.zoom = 130;
         pilot.profiles.borrow_mut().store(&dir, alt, true).unwrap();
         pilot.profile_menu();
-        assert!(find(&header, "Oficina").is_some());
+        assert!(find(&panel, "Oficina").is_some());
         assert_eq!(pilot.profile().zoom, 130);
         pilot.profiles.borrow_mut().switch(&dir, 0).unwrap();
         let start = pilot.profile().start;
@@ -709,9 +751,12 @@ mod tests {
         stack.set_visible_child_name("console");
         win.maximize();
         wait_for(|| win.is_maximized());
+        pilot.menu.set_active(true);
+        assert!(pilot.sidebar.shows_sidebar());
         gtk::prelude::WidgetExt::activate_action(&win, "win.fullscreen", None).unwrap();
         wait_for(|| {
             win.is_fullscreen()
+                && !pilot.sidebar.shows_sidebar()
                 && !header.is_visible()
                 && !status.is_visible()
                 && web.height() == win.height()

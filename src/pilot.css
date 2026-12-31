@@ -19,3 +19,8 @@ window.pilot { background: @window_bg_color; }
 .pilot .foot { padding: 10px 14px; background: alpha(@window_fg_color,0.045); font-size: 0.94em; }
 .pilot button:focus-visible, .pilot checkbutton:focus-visible { outline: 2px solid @accent_color; outline-offset: -2px; }
 .pilot menubutton.motion-on > button { background: #35dfbf; color: #042f30; font-weight: 700; }
+
+.pilot-panel { padding: 4px 12px 8px; }
+.pilot-panel .heading { margin: 6px 12px 2px; color: var(--accent-color); }
+.pilot-panel button { border-radius: 10px; }
+.pilot-panel separator { margin: 4px 10px; }

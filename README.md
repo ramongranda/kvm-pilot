@@ -25,6 +25,8 @@ Si tienes la versión Python se importa hosts.json una vez y se conserva choice.
 
 ## Perfiles
 
+El botón superior izquierdo despliega **Conexiones y perfiles** sobre el visor. Pulsa de nuevo el botón, haz clic fuera del panel o pulsa Esc para ocultarlo. Abrir y cerrar el panel conserva la sesión. Al entrar en pantalla completa se oculta automáticamente.
+
 **Perfiles → Nuevo perfil** copia los ajustes actuales. Escribe un nombre distinto y ajusta las direcciones, la conexión preferida, el inicio automático, la apariencia, el modo de ventana y el zoom (50–200 %). **Guardar y activar** vuelve al selector y mide las rutas. Cambiar de perfil cierra la sesión del visor. Todos los perfiles usan la misma lista de nombres de VPN.
 
 **Perfiles → Historial del perfil** permite revisar y restaurar configuraciones anteriores. Se conserva cada combinación distinta, incluida la anterior a una restauración. El historial es local y no incluye contraseñas, cookies, certificados aceptados ni ajustes internos del dispositivo.
