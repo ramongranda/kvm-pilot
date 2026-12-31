@@ -148,19 +148,17 @@ impl Profiles {
     pub fn set_access(
         &mut self,
         dir: &Path,
-        ip: Ipv4Addr,
-        value: Option<crate::access::Access>,
+        entries: BTreeMap<Ipv4Addr, crate::access::Access>,
     ) -> Result<(), String> {
         let mut next = self.clone();
-        let entries = next.access.entry(self.selected).or_default();
-        if let Some(value) = value {
-            if !self.active().hosts.values().any(|addr| *addr == ip) {
-                return Err("Dirección ajena al perfil".into());
-            }
-            entries.insert(ip, value);
-        } else {
-            entries.remove(&ip);
+        let old = self.access();
+        if entries
+            .keys()
+            .any(|ip| !old.contains_key(ip) && !self.active().hosts.values().any(|addr| addr == ip))
+        {
+            return Err("Dirección ajena al perfil".into());
         }
+        next.access.insert(self.selected, entries);
         self.commit(dir, next)
     }
     pub fn certificates(&self) -> BTreeMap<Ipv4Addr, Certificate> {

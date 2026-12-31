@@ -5,7 +5,14 @@ use crate::{
     view,
 };
 use adw::{glib, gtk, prelude::*};
-use std::{cell::RefCell, net::Ipv4Addr, os::unix::fs::DirBuilderExt, path::Path, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
+    os::unix::fs::DirBuilderExt,
+    path::Path,
+    rc::Rc,
+};
 use webkit6::{NetworkSession, WebView, prelude::*};
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -68,37 +75,58 @@ async fn fill(web: &WebView, ip: Ipv4Addr, password: String) -> bool {
     .is_ok_and(|v| v.to_boolean())
 }
 
-pub fn attach(
+type Entries = BTreeMap<Ipv4Addr, Access>;
+
+fn password_id(book: &Profiles, ip: Ipv4Addr, hash: &str) -> Option<String> {
+    if !book.active().hosts.values().any(|addr| *addr == ip) {
+        return None;
+    }
+    let entries = book.access();
+    if let Some(local) = entries.get(&ip) {
+        if local.hash != hash {
+            return None;
+        }
+        if local.password.is_some() {
+            return local.password.clone();
+        }
+    }
+    // Older profiles may have separate passwords. Never guess between them.
+    let mut ids = entries
+        .values()
+        .filter(|a| a.hash == hash)
+        .filter_map(|a| a.password.as_ref());
+    let first = ids.next()?;
+    ids.all(|id| id == first).then(|| first.clone())
+}
+
+fn credential(
     web: &WebView,
     ip: Ipv4Addr,
-    access: Access,
-    book: Rc<RefCell<Profiles>>,
+    book: &Profiles,
     index: usize,
-) {
-    let Some(id) = access.password.clone() else {
-        return;
-    };
+) -> Option<(String, String)> {
+    if book.selected != index {
+        return None;
+    }
+    let hash = view::verified(web, ip, book)?;
+    Some((password_id(book, ip, &hash)?, hash))
+}
+
+pub fn attach(web: &WebView, ip: Ipv4Addr, book: Rc<RefCell<Profiles>>, index: usize) {
     web.connect_load_changed(move |web, event| {
         if event != webkit6::LoadEvent::Finished {
             return;
         }
-        let book = book.clone();
-        let access = access.clone();
-        let trusted = move |web: &WebView| {
-            let profiles = book.borrow();
-            profiles.selected == index
-                && profiles.access().get(&ip) == Some(&access)
-                && view::verified(web, ip, &profiles).as_ref() == Some(&access.hash)
-        };
-        if !trusted(web) {
+        let Some(key) = credential(web, ip, &book.borrow(), index) else {
             return;
-        }
-        let id = id.clone();
+        };
+        let id = key.0.clone();
+        let book = book.clone();
         let web = web.downgrade();
         glib::spawn_future_local(async move {
             if let Ok(password) = vault::run(id, Operation::Read).await
                 && let Some(web) = web.upgrade()
-                && trusted(&web)
+                && credential(&web, ip, &book.borrow(), index).as_ref() == Some(&key)
             {
                 fill(&web, ip, password).await;
             }
@@ -155,10 +183,12 @@ pub fn dialog(p: &Rc<Pilot>) {
             keep.set_active(old.as_ref().is_some_and(|a| a.storage.is_some()));
             panel.append(&keep);
             note("Guarda datos del sitio en disco hasta que los borres. El KVM decide cuándo vuelve a pedir identificación.").add_css_class("dim-label");
-            let save = gtk::CheckButton::with_label("Autorrellenar desde el llavero de GNOME");
-            let saved = old.as_ref().is_some_and(|a| a.password.is_some());
+            let save = gtk::CheckButton::with_label("Compartir contraseña entre rutas del KVM");
+            let shared = password_id(&p.profiles.borrow(), ip, &hash);
+            let saved = shared.is_some();
             save.set_active(saved);
             panel.append(&save);
+            note("El llavero de GNOME usa una contraseña para todas las rutas de este perfil con la misma huella. Desmarcar la opción la borra para todas.").add_css_class("dim-label");
             let pass = gtk::PasswordEntry::builder()
                 .placeholder_text(if saved {
                     "En blanco para conservar la contraseña"
@@ -193,13 +223,9 @@ pub fn dialog(p: &Rc<Pilot>) {
                     return;
                 }
                 let id = || glib::uuid_string_random().to_string();
-                let next = (save.is_active() || keep.is_active()).then(|| Access {
+                let next = Some(Access {
                     hash: hash.clone(),
-                    password: save.is_active().then(|| {
-                        old.as_ref()
-                            .and_then(|a| a.password.clone())
-                            .unwrap_or_else(id)
-                    }),
+                    password: save.is_active().then(|| shared.clone().unwrap_or_else(id)),
                     storage: keep.is_active().then(|| {
                         old.as_ref()
                             .and_then(|a| a.storage.clone())
@@ -218,7 +244,15 @@ pub fn dialog(p: &Rc<Pilot>) {
         );
     }
     for ip in entries.keys().copied() {
-        let forget = gtk::Button::with_label(&format!("Olvidar acceso de {ip}"));
+        let label = match (
+            entries[&ip].password.is_some(),
+            entries[&ip].storage.is_some(),
+        ) {
+            (true, true) => format!("Olvidar contraseña compartida y sesión de {ip}"),
+            (true, false) => format!("Olvidar contraseña compartida ({ip})"),
+            _ => format!("Olvidar sesión de {ip}"),
+        };
+        let forget = gtk::Button::with_label(&label);
         forget.add_css_class("flat");
         panel.append(&forget);
         let dialog = d.downgrade();
@@ -273,29 +307,56 @@ fn update(
     });
 }
 
+// Keep one vault reference per device. Other routes retain their own storage.
+fn updated(mut entries: Entries, ip: Ipv4Addr, next: Option<Access>) -> Entries {
+    let old = entries.remove(&ip);
+    if let Some(device) = next.as_ref().or(old.as_ref())
+        && (next.is_some() || device.password.is_some())
+    {
+        entries.retain(|_, a| {
+            if a.hash == device.hash {
+                a.password = None;
+            }
+            a.storage.is_some() || a.password.is_some()
+        });
+    }
+    if let Some(a) = next
+        && (a.password.is_some() || a.storage.is_some())
+    {
+        entries.insert(ip, a);
+    }
+    entries
+}
+fn ids(entries: &Entries) -> BTreeSet<String> {
+    entries
+        .values()
+        .filter_map(|a| a.password.clone())
+        .collect()
+}
+
 async fn save_access(
     p: &Pilot,
     ip: Ipv4Addr,
     next: Option<Access>,
     password: Option<String>,
 ) -> Result<(), String> {
-    let old = p.profiles.borrow().access().remove(&ip);
+    let entries = p.profiles.borrow().access();
+    let before = ids(&entries);
+    let old = entries.get(&ip).cloned();
+    let storage = next.as_ref().and_then(|a| a.storage.clone());
     let new_id = next.as_ref().and_then(|a| a.password.clone());
-    if let (Some(id), Some(password)) = (new_id.clone(), password) {
+    let entries = updated(entries, ip, next);
+    let after = ids(&entries);
+    if let (Some(id), Some(password)) = (new_id, password) {
         vault::run(id, Operation::Write(password)).await?;
     }
-    if let Some(id) = old.as_ref().and_then(|a| a.password.clone())
-        && Some(&id) != new_id.as_ref()
-    {
-        vault::run(id, Operation::Delete).await?;
+    for id in before.difference(&after) {
+        vault::run(id.clone(), Operation::Delete).await?;
     }
-    let storage = next.as_ref().and_then(|a| a.storage.clone());
-    let result = p.profiles.borrow_mut().set_access(&p.dir, ip, next);
+    let result = p.profiles.borrow_mut().set_access(&p.dir, entries);
     if let Err(e) = result {
-        if let Some(id) = new_id
-            && old.as_ref().and_then(|a| a.password.as_ref()) != Some(&id)
-        {
-            let _ = vault::run(id, Operation::Delete).await;
+        for id in after.difference(&before) {
+            let _ = vault::run(id.clone(), Operation::Delete).await;
         }
         return Err(e);
     }
@@ -328,12 +389,10 @@ pub async fn exercise(web: &WebView, dir: &Path) {
     };
     let mut profiles = Profiles::from_hosts(dir, crate::routes::Hosts::from([("VPN".into(), ip)]));
     assert!(session(dir, None).is_ephemeral());
-    assert!(
-        profiles
-            .set_access(dir, other, Some(access.clone()))
-            .is_err()
-    );
-    profiles.set_access(dir, ip, Some(access.clone())).unwrap();
+    assert!(password_id(&profiles, other, &access.hash).is_none());
+    profiles
+        .set_access(dir, Entries::from([(ip, access.clone())]))
+        .unwrap();
     let mut profiles = Profiles::read(dir).unwrap();
     assert!(profiles.access().get(&ip) == Some(&access));
     let mut copy = profiles.active().clone();
@@ -405,4 +464,68 @@ pub async fn exercise(web: &WebView, dir: &Path) {
             .unwrap();
         assert!(!fill(web, ip, password.into()).await);
     }
+}
+
+#[test]
+fn shared_password_is_scoped_to_profile_and_verified_device() {
+    let dir = std::env::temp_dir().join(glib::uuid_string_random().as_str());
+    std::fs::create_dir(&dir).unwrap();
+    let [a, b, c] = [1, 2, 3].map(|n| Ipv4Addr::new(192, 0, 2, n));
+    let hosts = crate::routes::Hosts::from([
+        ("NetBird".into(), a),
+        ("Tailscale".into(), b),
+        ("ZeroTier".into(), c),
+    ]);
+    let mut book = Profiles::from_hosts(&dir, hosts);
+    let id = || glib::uuid_string_random().to_string();
+    let first = Access {
+        hash: "a".repeat(64),
+        password: Some(id()),
+        storage: Some(id()),
+    };
+    let hash = &first.hash;
+    let mut second = Access {
+        hash: hash.clone(),
+        password: None,
+        storage: Some(id()),
+    };
+    book.set_access(
+        &dir,
+        Entries::from([(a, first.clone()), (b, second.clone())]),
+    )
+    .unwrap();
+    let mut book = Profiles::read(&dir).unwrap();
+    for ip in [a, b, c] {
+        assert_eq!(password_id(&book, ip, hash), first.password);
+        assert!(password_id(&book, ip, &"b".repeat(64)).is_none());
+    }
+    assert!(password_id(&book, Ipv4Addr::LOCALHOST, hash).is_none());
+    let mut copy = book.active().clone();
+    copy.name = "Office".into();
+    book.store(&dir, copy, true).unwrap();
+    assert!(password_id(&book, a, hash).is_none());
+    book.switch(&dir, 0).unwrap();
+    second.password = Some(id());
+    let mut legacy = book.access();
+    legacy.insert(b, second.clone());
+    book.set_access(&dir, legacy).unwrap();
+    assert!(password_id(&book, c, hash).is_none());
+    let merged = updated(book.access(), b, Some(second.clone()));
+    assert_eq!(merged[&a].storage, first.storage);
+    assert_eq!(ids(&merged).len(), 1);
+    book.set_access(&dir, merged).unwrap();
+    assert_eq!(password_id(&book, a, hash), second.password);
+    let removed = updated(
+        book.access(),
+        c,
+        Some(Access {
+            hash: hash.clone(),
+            password: None,
+            storage: None,
+        }),
+    );
+    assert!(ids(&removed).is_empty());
+    assert_eq!(removed[&b].storage, second.storage);
+    assert_eq!(removed[&a].storage, first.storage);
+    std::fs::remove_dir_all(dir).unwrap();
 }

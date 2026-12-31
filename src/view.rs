@@ -53,9 +53,7 @@ pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf, ip: Ipv4Addr) -> We
             guard.confirm(view, &uri, &cert, errors, true);
         }
     });
-    if let Some(access) = access {
-        crate::access::attach(&web, ip, access, trust.profiles.clone(), index);
-    }
+    crate::access::attach(&web, ip, trust.profiles.clone(), index);
     web.connect_load_failed_with_tls_errors(move |web, uri, cert, errors| {
         trust.confirm(web, uri, cert, errors, false)
     });

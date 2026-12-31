@@ -67,14 +67,14 @@ Cada IP se confirma de forma independiente, aunque varias rutas lleven al mismo 
 ## Acceso rápido en Ubuntu
 
 1. Conecta a una ruta y abre **Perfiles → Acceso rápido** desde el visor. Si el KVM usa un certificado propio, comprueba su huella y selecciona **Aceptar y recordar** antes de configurar el acceso.
-2. Elige una o ambas opciones. Vienen desactivadas y se guardan por perfil e IP. **Guardar y reconectar** vuelve a conectar con el modo elegido. En modo automático podría seleccionarse otra IP.
+2. Elige una o ambas opciones. Vienen desactivadas. Las rutas del mismo KVM comparten la contraseña dentro del perfil. Las sesiones siguen separadas por IP. **Guardar y reconectar** vuelve a conectar con el modo elegido. En modo automático podría seleccionarse otra IP.
 3. Completa el inicio de sesión. Si el KVM pide un segundo factor, introduce el código de Microsoft Authenticator o del autenticador vinculado. La app no guarda la semilla ni genera códigos.
 
-**Autorrellenar desde el llavero de GNOME** guarda la contraseña que escribas en el diálogo mediante Secret Service. Requiere un llavero desbloqueado. El visor comprueba la IP HTTPS y la huella guardada, y solo rellena un campo de contraseña reconocido y vacío. No envía el formulario. Si no reconoce la página, inicia sesión manualmente.
+**Compartir contraseña entre rutas del KVM** usa el llavero de GNOME. Una contraseña guardada en una sola ruta sirve también para las demás direcciones verificadas del perfil con la misma huella TLS. Si existen varias credenciales antiguas para la misma huella, guarda la que quieras compartir desde su ruta para unificarlas. Requiere un llavero desbloqueado. El visor comprueba la IP HTTPS y la huella guardada, y solo rellena un campo de contraseña reconocido y vacío. No envía el formulario. Si no reconoce la página, inicia sesión manualmente.
 
 **Recordar sesión** conserva cookies persistentes y datos de WebKit en una carpeta privada bajo `~/.config/kvm-pilot/sessions/`. Estos datos pueden dar acceso al dispositivo y quedan en disco fuera del llavero. Actívalo solo en un equipo de confianza. El KVM puede caducar la sesión o emitir cookies que no sobreviven al cierre. Salir al inicio de Pilot no cierra la sesión en el dispositivo.
 
-**Olvidar acceso** elimina la contraseña del llavero y los datos locales de la dirección seleccionada. Para revocar la sesión en el servidor, cierra sesión en el propio KVM. Si cambia un certificado con errores y tenías una sesión persistente, olvida el acceso antes de verificar la nueva huella. Las preferencias de acceso se mantienen fuera del historial de perfiles.
+Desmarcar la contraseña y guardar la elimina del llavero para todas las rutas del mismo KVM en el perfil. **Olvidar sesión** elimina únicamente los datos locales de la IP indicada. Para revocar la sesión en el servidor, cierra sesión en el propio KVM. Si cambia un certificado con errores y tenías una sesión persistente, olvida el acceso antes de verificar la nueva huella. Las preferencias de acceso se mantienen fuera del historial de perfiles.
 
 ## Hoja de ruta
 
