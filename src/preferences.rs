@@ -37,7 +37,11 @@ fn editor(p: &Rc<Pilot>, new: bool, current: Profile) {
         .destroy_with_parent(true)
         .default_width(430)
         .default_height(590)
-        .title(if new { "Nuevo perfil" } else { "Editar perfil" })
+        .title(if new {
+            tr!(new_profile)
+        } else {
+            tr!(edit_profile)
+        })
         .build();
     let grid = gtk::Grid::builder()
         .column_spacing(14)
@@ -51,12 +55,12 @@ fn editor(p: &Rc<Pilot>, new: bool, current: Profile) {
     dialog.set_child(Some(&scroll));
     let name = gtk::Entry::builder()
         .max_length(48)
-        .placeholder_text("Nombre del perfil")
+        .placeholder_text(tr!(profile_name))
         .build();
     if !new {
         name.set_text(&current.name)
     }
-    field(&grid, 0, "Perfil", &name);
+    field(&grid, 0, tr!(profile), &name);
     let mut fields = Vec::new();
     for (i, (route, ip)) in current.hosts.iter().enumerate() {
         let addr = gtk::Entry::builder()
@@ -71,32 +75,35 @@ fn editor(p: &Rc<Pilot>, new: bool, current: Profile) {
         .chain(current.hosts.keys().cloned())
         .collect();
     let route = select(
-        &modes.iter().map(String::as_str).collect::<Vec<_>>(),
+        &modes
+            .iter()
+            .map(|m| crate::i18n::route(m))
+            .collect::<Vec<_>>(),
         modes.iter().position(|m| *m == current.mode).unwrap_or(0) as u32,
     );
-    field(&grid, i, "Conexión", &route);
-    let start = gtk::CheckButton::with_label("Conectar al iniciar");
+    field(&grid, i, tr!(connection), &route);
+    let start = gtk::CheckButton::with_label(tr!(startup));
     start.set_active(current.start);
     grid.attach(&start, 1, i + 1, 1, 1);
-    let theme = select(&["Sistema", "Claro", "Oscuro"], current.theme);
-    field(&grid, i + 2, "Apariencia", &theme);
+    let theme = select(&[tr!(system), tr!(light), tr!(dark)], current.theme);
+    field(&grid, i + 2, tr!(appearance), &theme);
     let window = select(
-        &["Ventana", "Maximizada", "Pantalla completa"],
+        &[tr!(window), tr!(maximized), tr!(fullscreen)],
         current.window,
     );
-    field(&grid, i + 3, "Al conectar", &window);
+    field(&grid, i + 3, tr!(on_connect), &window);
     let zoom = gtk::SpinButton::with_range(50., 200., 5.);
     zoom.set_value(current.zoom as f64);
-    field(&grid, i + 4, "Zoom (%)", &zoom);
+    field(&grid, i + 4, tr!(zoom), &zoom);
     let message = gtk::Label::builder()
         .wrap(true)
         .max_width_chars(40)
         .xalign(0.)
         .build();
-    message.set_text("Al guardar se activará el perfil y se volverán a medir sus rutas.");
+    message.set_text(tr!(save_hint));
     grid.attach(&message, 0, i + 5, 2, 1);
-    let cancel = gtk::Button::with_label("Cancelar");
-    let save = gtk::Button::with_label("Guardar y activar");
+    let cancel = gtk::Button::with_label(tr!(cancel));
+    let save = gtk::Button::with_label(tr!(activate));
     save.add_css_class("suggested-action");
     grid.attach(&cancel, 0, i + 6, 1, 1);
     grid.attach(&save, 1, i + 6, 1, 1);
@@ -115,7 +122,7 @@ fn editor(p: &Rc<Pilot>, new: bool, current: Profile) {
         let mut hosts = crate::routes::Hosts::new();
         for (n, entry) in &fields {
             let Ok(ip) = entry.text().trim().parse() else {
-                message.set_text(&format!("IPv4 no válida para {n}."));
+                message.set_text(&tr!(invalid_ip, n = n));
                 entry.grab_focus();
                 return;
             };
@@ -152,7 +159,7 @@ pub fn history(p: &Rc<Pilot>) {
         .modal(true)
         .default_width(430)
         .default_height(380)
-        .title("Historial del perfil")
+        .title(tr!(history))
         .build();
     let list = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -166,9 +173,9 @@ pub fn history(p: &Rc<Pilot>) {
     let book = p.profiles.borrow();
     let versions = book.previous();
     let title = if versions.is_empty() {
-        "Aún no hay configuraciones anteriores."
+        tr!(no_history)
     } else {
-        "Elige una versión para revisarla antes de guardar."
+        tr!(choose_version)
     };
     list.append(
         &gtk::Label::builder()
@@ -178,20 +185,23 @@ pub fn history(p: &Rc<Pilot>) {
             .build(),
     );
     for (i, past) in versions.iter().enumerate().rev() {
-        let theme = ["Sistema", "Claro", "Oscuro"][past.theme as usize];
-        let window = ["Ventana", "Maximizada", "Pantalla completa"][past.window as usize];
+        let theme = [tr!(system), tr!(light), tr!(dark)][past.theme as usize];
+        let window = [tr!(window), tr!(maximized), tr!(fullscreen)][past.window as usize];
         let startup = if past.start {
-            "Inicio automático"
+            tr!(automatic_start)
         } else {
-            "Inicio manual"
+            tr!(manual_start)
         };
-        let label = format!(
-            "{} · {} · {}\n{theme} · {window} · {} % · {startup}\nRatón · {}",
+        let label = tr!(
+            history_entry,
             i + 1,
             past.name,
-            past.mode,
+            crate::i18n::route(&past.mode),
             past.zoom,
-            past.motion.description()
+            past.motion.description(),
+            theme = theme,
+            window = window,
+            startup = startup
         );
         let b = gtk::Button::with_label(&label);
         list.append(&b);
@@ -214,27 +224,25 @@ pub fn certificates(p: &Rc<Pilot>) {
     let Some(win) = p.win.upgrade() else { return };
     let pins = p.profiles.borrow().certificates();
     let message = if pins.is_empty() {
-        "No hay excepciones guardadas. Si un certificado no es válido, verifica su huella y elige «Aceptar y recordar» al conectar.".to_string()
+        tr!(no_exceptions).to_string()
     } else {
         let lines = pins
             .iter()
             .map(|(ip, c)| format!("{ip}\n{}", crate::view::fingerprint(&c.sha256)))
             .collect::<Vec<_>>()
             .join("\n\n");
-        format!(
-            "Huellas SHA-256 aceptadas para este perfil\n\n{lines}\n\nOlvidarlas cerrará el visor de este perfil."
-        )
+        tr!(fingerprints, lines = lines)
     };
     let dialog = gtk::MessageDialog::builder()
         .transient_for(&win)
         .modal(true)
         .destroy_with_parent(true)
-        .text("Certificados del perfil")
+        .text(tr!(certificates))
         .secondary_text(message)
         .build();
-    dialog.add_button("Cerrar", gtk::ResponseType::Cancel);
+    dialog.add_button(tr!(close), gtk::ResponseType::Cancel);
     if !pins.is_empty() {
-        dialog.add_button("Olvidar certificados", gtk::ResponseType::Accept);
+        dialog.add_button(tr!(forget_certs), gtk::ResponseType::Accept);
     }
     let weak = Rc::downgrade(p);
     dialog.connect_response(move |d, r| {
@@ -246,8 +254,7 @@ pub fn certificates(p: &Rc<Pilot>) {
             match result {
                 Ok(()) => {
                     p.home();
-                    p.status
-                        .set_text("Certificados olvidados. Se comprobarán al conectar.")
+                    p.status.set_text(tr!(forgotten))
                 }
                 Err(e) => p.status.set_text(&e),
             }

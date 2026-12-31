@@ -23,7 +23,7 @@ pub async fn run(id: String, op: Operation) -> Result<String, &'static str> {
     .await
     .ok()
     .and_then(Result::ok)
-    .ok_or("No se pudo acceder al llavero. Comprueba que esté desbloqueado.")
+    .ok_or(tr!(vault_error))
 }
 
 #[test]

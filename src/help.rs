@@ -5,8 +5,8 @@ pub fn footer(win: &gtk::ApplicationWindow, sidebar: &adw::OverlaySplitView) -> 
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     bar.add_css_class("pilot-panel");
     for (name, icon, show_about) in [
-        ("Ayuda", "help-browser-symbolic", false),
-        ("Acerca de", "help-about-symbolic", true),
+        (tr!(help), "help-browser-symbolic", false),
+        (tr!(about), "help-about-symbolic", true),
     ] {
         let button = panel_button(name, icon);
         button.set_hexpand(true);
@@ -25,7 +25,7 @@ pub fn footer(win: &gtk::ApplicationWindow, sidebar: &adw::OverlaySplitView) -> 
                         .application_name("KVM Pilot")
                         .version(env!("CARGO_PKG_VERSION"))
                         .developer_name("Ramón Granda García")
-                        .comments("Cliente independiente de escritorio para GL-KVM.")
+                        .comments(tr!(description))
                         .license_type(gtk::License::MitX11)
                         .copyright("© 2026 Ramón Granda García")
                         .build()
@@ -41,7 +41,7 @@ pub fn footer(win: &gtk::ApplicationWindow, sidebar: &adw::OverlaySplitView) -> 
 
 fn guide(parent: &gtk::ApplicationWindow) {
     let win = gtk::Window::builder()
-        .title("Ayuda de KVM Pilot")
+        .title(tr!(help_title))
         .transient_for(parent)
         .modal(true)
         .destroy_with_parent(true)
@@ -59,34 +59,30 @@ fn guide(parent: &gtk::ApplicationWindow) {
         .build();
     for (title, icon, text) in [
         (
-            "Conectar al KVM",
+            tr!(connecting),
             "network-vpn-symbolic",
-            "Pulsa «Conexión automática» para elegir la mejor ruta disponible. Si prefieres una red concreta, selecciona NetBird, Tailscale o ZeroTier. Activa «Conectar al iniciar» para repetir tu elección.",
+            tr!(connecting_help),
         ),
         (
-            "Perfiles y rutas",
+            tr!(profiles_routes),
             "avatar-default-symbolic",
-            "Abre el panel superior izquierdo para cambiar de ruta o perfil. «Nuevo perfil» copia los ajustes actuales. Cambiar de perfil cierra el visor. En «Historial del perfil» puedes recuperar ajustes anteriores.",
+            tr!(profiles_help),
         ),
         (
-            "Contraseña y segundo factor",
+            tr!(password_factor),
             "dialog-password-symbolic",
-            "Conecta y abre «Acceso rápido» en el panel lateral. El llavero comparte la contraseña entre rutas del mismo perfil con idéntica huella TLS. La sesión se recuerda por IP. Si se solicita un código, introdúcelo desde tu autenticador.",
+            tr!(password_help),
         ),
         (
-            "Pantalla completa",
+            tr!(fullscreen),
             "view-fullscreen-symbolic",
-            "F11 alterna la pantalla completa de KVM Pilot. También puedes salir acercando el puntero al borde superior y pulsando el icono de la izquierda. El botón de GL-KVM amplía solo el vídeo. El pie vuelve al cerrar ambos modos.",
+            tr!(fullscreen_help),
         ),
+        (tr!(mouse), "input-mouse-symbolic", tr!(mouse_help)),
         (
-            "Movimiento del ratón",
-            "input-mouse-symbolic",
-            "Elige el modo absoluto en GL-KVM. Pulsa el icono del ratón en la cabecera y elige «Guardar e iniciar». El color turquesa indica actividad. Para detenerla pulsa Ctrl + Mayús + M, incluso en pantalla completa.",
-        ),
-        (
-            "Si no conecta",
+            tr!(troubleshooting),
             "dialog-information-symbolic",
-            "Comprueba que la VPN esté conectada y revisa la IP en «Editar perfil». Vuelve a comprobar las rutas. Si cambia un certificado, verifica su huella con el administrador del KVM antes de aceptarlo.",
+            tr!(troubleshoot_help),
         ),
     ] {
         let row = adw::ExpanderRow::builder().title(title).build();

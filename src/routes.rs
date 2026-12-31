@@ -95,7 +95,7 @@ pub fn summary(r: &Results) -> String {
     r.iter()
         .map(|(n, v)| {
             if v.is_empty() {
-                format!("{n} · sin respuesta")
+                tr!(unavailable, n = n)
             } else {
                 format!("{n} · {:.1} ms", median(v) as f64 / 1000.)
             }

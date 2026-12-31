@@ -7,15 +7,14 @@ pub fn load(dir: &Path) -> Result<Hosts, String> {
         toml::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
     } else {
-        let data = fs::read_to_string(dir.join("hosts.json"))
-            .map_err(|_| "Crea ~/.config/kvm-pilot/hosts.toml según el README")?;
+        let data = fs::read_to_string(dir.join("hosts.json")).map_err(|_| tr!(create_hosts))?;
         let old: Hosts = serde_json::from_str(&data).map_err(|e| e.to_string())?;
         fs::write(path, toml::to_string(&old).unwrap()).map_err(|e| e.to_string())?;
         old
     };
     hosts.retain(|n, _| !n.trim().is_empty() && n != AUTO);
     if hosts.is_empty() {
-        return Err("Sin rutas válidas".into());
+        return Err(tr!(no_routes).into());
     }
     Ok(hosts)
 }
@@ -113,15 +112,15 @@ impl Profiles {
             .iter()
             .any(|(i, map)| *i >= self.items.len() || map.values().any(|a| !a.valid()))
         {
-            return Err("Acceso rápido no válido".into());
+            return Err(tr!(bad_access).into());
         }
         if self.selected >= self.items.len() {
-            return Err("Selección de perfil incorrecta".into());
+            return Err(tr!(bad_selection).into());
         }
         let mut names = std::collections::BTreeSet::new();
         for p in &self.items {
             if p.name.trim().is_empty() || !names.insert(p.name.trim().to_lowercase()) {
-                return Err("Escribe un nombre de perfil nuevo y único.".into());
+                return Err(tr!(unique_name).into());
             }
         }
         for p in self.items.iter().chain(self.history.values().flatten()) {
@@ -135,9 +134,7 @@ impl Profiles {
                 || p.window > 2
                 || !(50..=200).contains(&p.zoom)
             {
-                return Err(
-                    "Revisa las rutas, el zoom y las preferencias de ventana y ratón.".into(),
-                );
+                return Err(tr!(bad_settings).into());
             }
         }
         Ok(())
@@ -156,7 +153,7 @@ impl Profiles {
             .keys()
             .any(|ip| !old.contains_key(ip) && !self.active().hosts.values().any(|addr| addr == ip))
         {
-            return Err("Dirección ajena al perfil".into());
+            return Err(tr!(foreign_ip).into());
         }
         next.access.insert(self.selected, entries);
         self.commit(dir, next)
@@ -169,7 +166,7 @@ impl Profiles {
     }
     pub fn trust(&mut self, dir: &Path, ip: Ipv4Addr, pin: Certificate) -> Result<(), String> {
         if !self.active().hosts.values().any(|addr| *addr == ip) {
-            return Err("La dirección no pertenece al perfil activo".into());
+            return Err(tr!(wrong_profile).into());
         }
         let mut next = self.clone();
         next.trusted
@@ -203,7 +200,7 @@ impl Profiles {
             file.sync_all()?;
             fs::rename(&tmp, dir.join("profiles.json"))
         };
-        write().map_err(|e| format!("No se pudo guardar el perfil · {e}"))?;
+        write().map_err(|e| tr!(save_profile_error, e = e))?;
         *self = next;
         Ok(())
     }

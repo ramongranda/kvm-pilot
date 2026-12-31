@@ -50,7 +50,7 @@ pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf, ip: Ipv4Addr) -> We
             guard.confirm(view, &uri, &cert, errors, true);
         }
     });
-    crate::access::attach(&web, ip, trust.profiles.clone(), index);
+    crate::access::attach(&web, ip, trust.profiles.clone(), index, &trust.dir);
     web.connect_load_failed_with_tls_errors(move |web, uri, cert, errors| {
         trust.confirm(web, uri, cert, errors, false)
     });
@@ -148,7 +148,7 @@ impl Trust {
                     .is_some_and(|pin| matches(pin, &hash, errors)))
         {
             web.stop_loading();
-            web.load_plain_text("Certificado distinto o sin confianza guardada. Olvida el acceso rápido de esta dirección y verifica su certificado antes de continuar.");
+            web.load_plain_text(tr!(untrusted));
             return true;
         }
         let pin = Certificate {
@@ -172,28 +172,29 @@ impl Trust {
             web.load_uri("about:blank");
         }
         let title = if saved.is_some() {
-            "El certificado o sus errores han cambiado"
+            tr!(changed)
         } else {
-            "Comprueba el certificado del KVM"
+            tr!(verify)
         };
         let mut reasons = Vec::new();
         for (flag, reason) in [
-            (Flags::EXPIRED, "caducado"),
-            (Flags::NOT_ACTIVATED, "aún no válido"),
-            (Flags::BAD_IDENTITY, "el nombre no coincide"),
-            (Flags::UNKNOWN_CA, "emisor desconocido"),
-            (Flags::REVOKED, "revocado"),
-            (Flags::INSECURE, "algoritmo inseguro"),
-            (Flags::GENERIC_ERROR, "error de validación"),
+            (Flags::EXPIRED, tr!(expired)),
+            (Flags::NOT_ACTIVATED, tr!(not_valid_yet)),
+            (Flags::BAD_IDENTITY, tr!(mismatch)),
+            (Flags::UNKNOWN_CA, tr!(unknown_issuer)),
+            (Flags::REVOKED, tr!(revoked)),
+            (Flags::INSECURE, tr!(insecure)),
+            (Flags::GENERIC_ERROR, tr!(validation_error)),
         ] {
             if errors.contains(flag) {
                 reasons.push(reason)
             }
         }
-        let message = format!(
-            "{host} · {}\n\nSHA-256\n{}\n\nVerifica la huella en el dispositivo antes de aceptar. La excepción solo se aplica a esta IP y perfil.",
+        let message = tr!(
+            fingerprint_warning,
             reasons.join(", "),
-            fingerprint(&hash)
+            fingerprint(&hash),
+            host = host
         );
         let dialog = gtk::MessageDialog::builder()
             .transient_for(&win)
@@ -202,12 +203,12 @@ impl Trust {
             .text(title)
             .secondary_text(message)
             .build();
-        dialog.add_button("Cancelar", gtk::ResponseType::Cancel);
+        dialog.add_button(tr!(cancel), gtk::ResponseType::Cancel);
         dialog.set_default_response(gtk::ResponseType::Cancel);
         if !errors.contains(Flags::REVOKED) {
-            dialog.add_button("Solo esta sesión", gtk::ResponseType::Accept);
+            dialog.add_button(tr!(session_only), gtk::ResponseType::Accept);
             if can_remember(errors) {
-                dialog.add_button("Aceptar y recordar", gtk::ResponseType::Yes);
+                dialog.add_button(tr!(accept), gtk::ResponseType::Yes);
             }
         }
         let cert = cert.clone();
@@ -233,7 +234,7 @@ impl Trust {
                 let warning = gtk::MessageDialog::builder()
                     .transient_for(&win)
                     .modal(true)
-                    .text("Solo se aceptará durante esta sesión")
+                    .text(tr!(temporary_trust))
                     .secondary_text(e)
                     .buttons(gtk::ButtonsType::Close)
                     .build();

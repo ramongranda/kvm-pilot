@@ -29,8 +29,8 @@ impl Settings {
             && self.seconds < self.minutes * 60
     }
     pub fn description(self) -> String {
-        let mode = if self.sweep { "Recorrido" } else { "Mínimo" };
-        format!("{mode} · cada {} s · {} min", self.seconds, self.minutes)
+        let mode = if self.sweep { tr!(sweep) } else { tr!(minimal) };
+        tr!(motion_summary, self.seconds, self.minutes, mode = mode)
     }
 }
 const WORLD: &str = "io.github.ramongranda.KvmPilot.Motion";
@@ -76,22 +76,10 @@ pub(crate) enum Indicator {
 impl Motion {
     pub(crate) fn indicate(&self, state: Indicator) {
         let (icon, description) = match state {
-            Indicator::Idle => (
-                "input-mouse-symbolic",
-                "Movimiento automático del ratón remoto",
-            ),
-            Indicator::Starting => (
-                "content-loading-symbolic",
-                "Iniciando movimiento del ratón…",
-            ),
-            Indicator::Running => (
-                "input-mouse-symbolic",
-                "Ratón activo · Ctrl + Mayús + M para detener",
-            ),
-            Indicator::Paused => (
-                "media-playback-pause-symbolic",
-                "Ratón en pausa · Ctrl + Mayús + M para detener",
-            ),
+            Indicator::Idle => ("input-mouse-symbolic", tr!(mouse_hint)),
+            Indicator::Starting => ("content-loading-symbolic", tr!(starting)),
+            Indicator::Running => ("input-mouse-symbolic", tr!(mouse_active)),
+            Indicator::Paused => ("media-playback-pause-symbolic", tr!(mouse_paused)),
         };
         if self.menu.tooltip_text().as_deref() == Some(description) {
             return;
@@ -120,7 +108,7 @@ impl Motion {
         let pop = gtk::Popover::builder().child(&body).build();
         menu.set_popover(Some(&pop));
         let title = gtk::Label::builder()
-            .label("Movimiento automático")
+            .label(tr!(automatic_motion))
             .xalign(0.)
             .css_classes(["heading"])
             .build();
@@ -129,12 +117,12 @@ impl Motion {
             .column_spacing(12)
             .row_spacing(10)
             .build();
-        let mode = gtk::DropDown::from_strings(&["Mínimo", "Recorrido"]);
+        let mode = gtk::DropDown::from_strings(&[tr!(minimal), tr!(sweep)]);
         let interval = gtk::SpinButton::with_range(5., 300., 1.);
         let duration = gtk::SpinButton::with_range(1., 480., 1.);
-        crate::preferences::field(&fields, 0, "Modo", &mode);
-        crate::preferences::field(&fields, 1, "Intervalo (s)", &interval);
-        crate::preferences::field(&fields, 2, "Duración (min)", &duration);
+        crate::preferences::field(&fields, 0, tr!(mode), &mode);
+        crate::preferences::field(&fields, 1, tr!(interval), &interval);
+        crate::preferences::field(&fields, 2, tr!(duration), &duration);
         body.append(&fields);
         let feedback = gtk::Label::builder()
             .wrap(true)
@@ -142,7 +130,7 @@ impl Motion {
             .xalign(0.)
             .build();
         body.append(&feedback);
-        let toggle = gtk::Button::with_label("Guardar e iniciar");
+        let toggle = gtk::Button::with_label(tr!(start));
         toggle.add_css_class("suggested-action");
         body.append(&toggle);
         let motion = Self {
@@ -165,7 +153,7 @@ impl Motion {
         self.toggle.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
                 if p.motion.running.get() {
-                    p.motion.stop("Movimiento detenido.");
+                    p.motion.stop(tr!(stopped));
                 } else {
                     p.motion.start(&p)
                 }
@@ -173,7 +161,7 @@ impl Motion {
         });
     }
     pub fn prepare(&self, settings: Settings) {
-        self.stop("Solo en modo absoluto. La entrada manual pausa el movimiento. Ctrl + Mayús + M para detener.");
+        self.stop(tr!(motion_hint));
         self.interval.set_value(settings.seconds as f64);
         self.duration.set_value(settings.minutes as f64);
         self.mode.set_selected(settings.sweep as u32);
@@ -194,7 +182,7 @@ impl Motion {
         self.running.set(false);
         self.indicate(Indicator::Idle);
         self.fields.set_sensitive(true);
-        self.toggle.set_label("Guardar e iniciar");
+        self.toggle.set_label(tr!(start));
         self.toggle.remove_css_class("destructive-action");
         self.toggle.add_css_class("suggested-action");
         self.feedback.set_text(text);
@@ -209,8 +197,7 @@ impl Motion {
             sweep: self.mode.selected() == 1,
         };
         if !settings.valid() {
-            self.feedback
-                .set_text("El intervalo debe ser menor que la duración.");
+            self.feedback.set_text(tr!(interval_error));
             return;
         }
         let mut profile = p.profile();
@@ -221,7 +208,7 @@ impl Motion {
         };
         let origin = format!("https://{ip}");
         if state.busy || state.failures > 0 || web.is_loading() {
-            self.feedback.set_text("Espera a que termine la conexión.");
+            self.feedback.set_text(tr!(wait_connection));
             return;
         }
         drop(state);
@@ -236,7 +223,7 @@ impl Motion {
         self.running.set(true);
         self.fields.set_sensitive(false);
         self.indicate(Indicator::Starting);
-        self.toggle.set_label("Detener");
+        self.toggle.set_label(tr!(stop));
         self.toggle.remove_css_class("suggested-action");
         self.toggle.add_css_class("destructive-action");
         let run = self.generation.get();
@@ -251,7 +238,7 @@ impl Motion {
                     break;
                 }
                 if millis() >= until {
-                    m.stop("Tiempo finalizado.");
+                    m.stop(tr!(finished));
                     break;
                 }
                 let options = serde_json::json!({"origin":origin,"run":run,"start":first,"until":until,"interval":settings.seconds*1000,"sweep":settings.sweep});
@@ -262,18 +249,19 @@ impl Motion {
                 match result.as_str() {
                     "active" | "sent" | "pause" => {
                         let (label, state) = if result == "pause" {
-                            ("En pausa", Indicator::Paused)
+                            (tr!(paused), Indicator::Paused)
                         } else {
-                            ("Ratón activo", Indicator::Running)
+                            (tr!(active), Indicator::Running)
                         };
                         m.indicate(state);
-                        m.feedback.set_text(&format!(
-                            "{label} · quedan {} min.\nCtrl + Mayús + M para detener.",
-                            until.saturating_sub(millis()).div_ceil(60_000)
+                        m.feedback.set_text(&tr!(
+                            remaining,
+                            until.saturating_sub(millis()).div_ceil(60_000),
+                            label = label
                         ));
                     }
                     _ => {
-                        m.stop("No hay una consola compatible. Inicia sesión y comprueba el modo absoluto.");
+                        m.stop(tr!(incompatible));
                         break;
                     }
                 }

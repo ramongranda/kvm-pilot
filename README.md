@@ -33,12 +33,18 @@ El botón superior izquierdo despliega **Conexiones y perfiles** sobre el visor.
 
 En el primer cambio se crea `~/.config/kvm-pilot/profiles.json` con permisos de propietario. A partir de entonces ese archivo prevalece sobre los archivos iniciales. Contiene las IP y su historial. Mantenlo fuera del repositorio.
 
+## Idioma / Language
+
+En la parte inferior del menú lateral pulsa **ES** o **EN**, elige **Sistema**, **Español** o **English** y guarda. La elección se aplica al volver a abrir Pilot y es común a todos los perfiles. El modo Sistema sigue el idioma del escritorio y usa inglés si el idioma no está disponible. El dispositivo remoto gestiona su propio idioma.
+
+Select **ES** or **EN** at the bottom of the sidebar, choose **System**, **Español** or **English**, then save and reopen Pilot. The setting applies to all profiles.
+
 ## Uso
 
 En la parte inferior del menú lateral, **Ayuda** reúne las instrucciones y los atajos sin conexión. **Acerca de** muestra la versión instalada, el autor y la licencia. Puedes abrir ambas ventanas sin cerrar el visor.
 
 - Selecciona una VPN para intentar iniciar su servicio systemd y comprobar la portada del KVM. La aplicación no instala VPN ni administra cuentas. Las rutas IP dependen del sistema operativo.
-- **Automática** compara en paralelo las rutas disponibles. Prioriza el número de éxitos y después la mediana de hasta tres peticiones HTTPS. Un primer timeout descarta la ruta en esa ronda.
+- **Automática** compara en paralelo las rutas disponibles. Al abrir el visor da prioridad a la última ruta disponible con «Recordar sesión». Si ninguna responde con sesión guardada, usa la mejor ruta disponible. Prioriza el número de éxitos y después la mediana de hasta tres peticiones HTTPS. Un primer timeout descarta la ruta en esa ronda.
 - El perfil recuerda la última ruta elegida que respondió. **Conectar al iniciar** permite abrirla al arrancar. **Cambiar conexión** permite cambiar de ruta, volver al inicio u olvidar la preferencia.
 - La consola se abre dentro de KVM Pilot con WebKitGTK. La cabecera permite minimizar, maximizar y restaurar la ventana. **F11** entra y sale de pantalla completa sin cabecera ni barra de estado. Para salir con el ratón, lleva el puntero al borde superior y pulsa el icono de la esquina superior izquierda. El botón se oculta al bajar el puntero. El control de pantalla completa de GL-KVM amplía solo el contenido del visor. Cada control restaura su propia vista. La barra de estado inferior permanece oculta mientras cualquiera de los dos modos esté activo.
 - Si WebKitGTK no admite WebRTC, selecciona el modo H.264 directo por WebSocket en el KVM si tu firmware lo ofrece. El acceso de escritorio usa libav para H.264 por compatibilidad con equipos de doble GPU. Esto puede aumentar el uso de CPU. Ejecuta el binario directamente para usar la selección de GStreamer del sistema.
@@ -69,10 +75,12 @@ Cada IP se confirma de forma independiente, aunque varias rutas lleven al mismo 
 ## Acceso rápido en Ubuntu
 
 1. Conecta a una ruta y abre **Perfiles → Acceso rápido** desde el visor. Si el KVM usa un certificado propio, comprueba su huella y selecciona **Aceptar y recordar** antes de configurar el acceso.
-2. Elige una o ambas opciones. Vienen desactivadas. Las rutas del mismo KVM comparten la contraseña dentro del perfil. Las sesiones siguen separadas por IP. **Guardar y reconectar** vuelve a conectar con el modo elegido. En modo automático podría seleccionarse otra IP.
+2. Elige una o ambas opciones. Vienen desactivadas. Las rutas del mismo KVM comparten la contraseña dentro del perfil. Las sesiones siguen separadas por IP. **Guardar y reconectar** vuelve a conectar con el modo elegido. Al guardar se reconecta a la misma IP y se conserva la preferencia de conexión para el siguiente inicio.
 3. Completa el inicio de sesión. Si el KVM pide un segundo factor, introduce el código de Microsoft Authenticator o del autenticador vinculado. La app no guarda la semilla ni genera códigos.
 
 **Compartir contraseña entre rutas del KVM** usa el llavero de GNOME. Una contraseña guardada en una sola ruta sirve también para las demás direcciones verificadas del perfil con la misma huella TLS. Si existen varias credenciales antiguas para la misma huella, guarda la que quieras compartir desde su ruta para unificarlas. Requiere un llavero desbloqueado. El visor comprueba la IP HTTPS y la huella guardada, y solo rellena un campo de contraseña reconocido y vacío. No envía el formulario. Si no reconoce la página, inicia sesión manualmente.
+
+Para reanudar al abrir Pilot, activa **Conectar al iniciar** y **Recordar sesión** en la ruta elegida. Cierra la ventana de Pilot sin cerrar sesión en el KVM. Si quieres usar siempre una IP, selecciona su VPN en lugar del modo automático.
 
 **Recordar sesión** conserva cookies persistentes y datos de WebKit en una carpeta privada bajo `~/.config/kvm-pilot/sessions/`. Estos datos pueden dar acceso al dispositivo y quedan en disco fuera del llavero. Actívalo solo en un equipo de confianza. El KVM puede caducar la sesión o emitir cookies que no sobreviven al cierre. Salir al inicio de Pilot no cierra la sesión en el dispositivo.
 

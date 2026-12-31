@@ -33,6 +33,41 @@ impl Access {
                 .all(|id| glib::uuid_string_is_valid(id))
     }
 }
+// A route switch changes the HTTPS origin. Prefer a reachable, previously used
+// persistent store when reopening, without copying cookies between addresses.
+pub fn resume_route<'a>(
+    book: &Profiles,
+    dir: &Path,
+    results: &'a crate::routes::Results,
+) -> Option<&'a str> {
+    let entries = book.access();
+    results
+        .iter()
+        .filter(|(_, samples)| !samples.is_empty())
+        .filter_map(|(name, samples)| {
+            let ip = book.active().hosts.get(name)?;
+            let id = entries.get(ip)?.storage.as_ref()?;
+            let path = dir.join("sessions").join(id);
+            if !path.is_dir() {
+                return None;
+            }
+            let last = path
+                .join("last-used")
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok();
+            Some((name.as_str(), last, samples))
+        })
+        .max_by_key(|(_, last, samples)| {
+            (
+                *last,
+                samples.len(),
+                std::cmp::Reverse(crate::routes::median(samples)),
+            )
+        })
+        .map(|(name, _, _)| name)
+}
+
 pub fn session(dir: &Path, access: Option<&Access>) -> NetworkSession {
     let Some(id) = access.and_then(|a| a.storage.as_ref()) else {
         return NetworkSession::new_ephemeral();
@@ -112,10 +147,22 @@ fn credential(
     Some((password_id(book, ip, &hash)?, hash))
 }
 
-pub fn attach(web: &WebView, ip: Ipv4Addr, book: Rc<RefCell<Profiles>>, index: usize) {
+pub fn attach(web: &WebView, ip: Ipv4Addr, book: Rc<RefCell<Profiles>>, index: usize, dir: &Path) {
+    let dir = dir.to_owned();
     web.connect_load_changed(move |web, event| {
         if event != webkit6::LoadEvent::Finished {
             return;
+        }
+        {
+            let profiles = book.borrow();
+            if profiles.selected == index
+                && let Some(access) = profiles.access().get(&ip)
+                && let Some(id) = &access.storage
+                && view::verified(web, ip, &profiles).as_ref() == Some(&access.hash)
+                && web.network_session().is_some_and(|s| !s.is_ephemeral())
+            {
+                let _ = std::fs::write(dir.join("sessions").join(id).join("last-used"), b"");
+            }
         }
         let Some(key) = credential(web, ip, &book.borrow(), index) else {
             return;
@@ -148,7 +195,7 @@ pub fn dialog(p: &Rc<Pilot>) {
     let active = current(p);
     let entries = p.profiles.borrow().access();
     let d = gtk::Dialog::builder()
-        .title("Acceso rápido")
+        .title(tr!(quick_access))
         .modal(true)
         .transient_for(&win)
         .destroy_with_parent(true)
@@ -175,35 +222,31 @@ pub fn dialog(p: &Rc<Pilot>) {
         let old = entries.get(&ip).cloned();
         note(&format!("{}  ·  {ip}", p.profile().name)).add_css_class("heading");
         if old.as_ref().is_some_and(|a| a.hash != hash) {
-            note(
-                "El certificado ha cambiado. Olvida el acceso anterior antes de configurar uno nuevo.",
-            );
+            note(tr!(cert_changed_reset));
         } else {
-            let keep = gtk::CheckButton::with_label("Recordar sesión en este equipo");
+            let keep = gtk::CheckButton::with_label(tr!(remember_session));
             keep.set_active(old.as_ref().is_some_and(|a| a.storage.is_some()));
             panel.append(&keep);
-            note("Guarda datos del sitio en disco hasta que los borres. El KVM decide cuándo vuelve a pedir identificación.").add_css_class("dim-label");
-            let save = gtk::CheckButton::with_label("Compartir contraseña entre rutas del KVM");
+            note(tr!(session_hint)).add_css_class("dim-label");
+            let save = gtk::CheckButton::with_label(tr!(share_password));
             let shared = password_id(&p.profiles.borrow(), ip, &hash);
             let saved = shared.is_some();
             save.set_active(saved);
             panel.append(&save);
-            note("El llavero de GNOME usa una contraseña para todas las rutas de este perfil con la misma huella. Desmarcar la opción la borra para todas.").add_css_class("dim-label");
+            note(tr!(share_hint)).add_css_class("dim-label");
             let pass = gtk::PasswordEntry::builder()
                 .placeholder_text(if saved {
-                    "En blanco para conservar la contraseña"
+                    tr!(keep_password)
                 } else {
-                    "Contraseña del KVM"
+                    tr!(password)
                 })
                 .build();
             save.bind_property("active", &pass, "visible")
                 .sync_create()
                 .build();
             panel.append(&pass);
-            note(
-                "Introduce el segundo factor en el KVM cuando lo solicite. Nunca escribas aquí un código de Authenticator. Guardar vuelve a conectar con el modo elegido.",
-            );
-            let apply = gtk::Button::with_label("Guardar y reconectar");
+            note(tr!(factor_hint));
+            let apply = gtk::Button::with_label(tr!(reconnect));
             apply.add_css_class("suggested-action");
             panel.append(&apply);
             let p = p.clone();
@@ -211,7 +254,7 @@ pub fn dialog(p: &Rc<Pilot>) {
             let feedback = feedback.clone();
             apply.connect_clicked(move |_| {
                 if current(&p) != Some((ip, hash.clone())) {
-                    feedback.set_text("La conexión cambió. Vuelve a abrir Acceso rápido.");
+                    feedback.set_text(tr!(connection_changed));
                     return;
                 }
                 let password = save
@@ -219,7 +262,7 @@ pub fn dialog(p: &Rc<Pilot>) {
                     .then(|| pass.text().to_string())
                     .filter(|s| !s.is_empty());
                 if save.is_active() && !saved && password.is_none() {
-                    feedback.set_text("Escribe la contraseña del KVM.");
+                    feedback.set_text(tr!(enter_password));
                     return;
                 }
                 let id = || glib::uuid_string_random().to_string();
@@ -239,18 +282,16 @@ pub fn dialog(p: &Rc<Pilot>) {
             });
         }
     } else {
-        note(
-            "Conecta primero al KVM. Si usa un certificado propio, verifica su huella y elige «Aceptar y recordar».",
-        );
+        note(tr!(connect_first));
     }
     for ip in entries.keys().copied() {
         let label = match (
             entries[&ip].password.is_some(),
             entries[&ip].storage.is_some(),
         ) {
-            (true, true) => format!("Olvidar contraseña compartida y sesión de {ip}"),
-            (true, false) => format!("Olvidar contraseña compartida ({ip})"),
-            _ => format!("Olvidar sesión de {ip}"),
+            (true, true) => tr!(forget_both, ip = ip),
+            (true, false) => tr!(forget_password, ip = ip),
+            _ => tr!(forget_session, ip = ip),
         };
         let forget = gtk::Button::with_label(&label);
         forget.add_css_class("flat");
@@ -265,7 +306,7 @@ pub fn dialog(p: &Rc<Pilot>) {
         });
     }
     panel.append(&feedback);
-    d.add_button("Cerrar", gtk::ResponseType::Close);
+    d.add_button(tr!(close), gtk::ResponseType::Close);
     d.connect_response(|d, _| d.close());
     d.present();
 }
@@ -299,7 +340,7 @@ fn update(
                 {
                     p.home();
                     if reconnect {
-                        p.choose(mode)
+                        p.measure_route(mode, false, Some(route))
                     }
                 }
             }
@@ -370,7 +411,7 @@ async fn save_access(
         if let Err(e) = std::fs::remove_dir_all(path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            return Err("Acceso desactivado. No se pudieron borrar los datos del sitio.".into());
+            return Err(tr!(clear_error).into());
         }
     }
     Ok(())
@@ -399,16 +440,41 @@ pub async fn exercise(web: &WebView, dir: &Path) {
     copy.name = "other".into();
     profiles.store(dir, copy, true).unwrap();
     assert!(profiles.access().is_empty());
+    async fn stored_value(session: &NetworkSession, site: &str, write: bool) -> String {
+        let web = WebView::builder().network_session(session).build();
+        web.load_html("<title>session-store</title>", Some(site));
+        for _ in 0..100 {
+            if web.title().as_deref() == Some("session-store") && !web.is_loading() {
+                break;
+            }
+            glib::timeout_future(std::time::Duration::from_millis(30)).await;
+        }
+        let js = if write {
+            "localStorage.setItem('test','persisted');localStorage.getItem('test')"
+        } else {
+            "localStorage.getItem('test') || 'empty'"
+        };
+        web.evaluate_javascript_future(js, None, None)
+            .await
+            .unwrap()
+            .to_string()
+    }
     let site = "https://192.0.2.1/";
     {
         let saved = session(dir, Some(&access));
         assert!(!saved.is_ephemeral());
+        assert_eq!(stored_value(&saved, site, true).await, "persisted");
         let manager = saved.cookie_manager().unwrap();
         let cookie = webkit6::soup::Cookie::new("test", "temporary", "192.0.2.1", "/", 3600);
         manager.add_cookie_future(&cookie).await.unwrap();
         assert_eq!(manager.cookies_future(site).await.unwrap().len(), 1);
     }
     let fresh = session(dir, Some(&access));
+    assert_eq!(stored_value(&fresh, site, false).await, "persisted");
+    assert_eq!(
+        stored_value(&fresh, "https://192.0.2.2/", false).await,
+        "empty"
+    );
     assert_eq!(
         fresh
             .cookie_manager()
@@ -494,6 +560,22 @@ fn shared_password_is_scoped_to_profile_and_verified_device() {
         Entries::from([(a, first.clone()), (b, second.clone())]),
     )
     .unwrap();
+    let mut measurements = crate::routes::Results::from([
+        ("NetBird".into(), vec![30]),
+        ("Tailscale".into(), vec![20]),
+        ("ZeroTier".into(), vec![5]),
+    ]);
+    assert!(resume_route(&book, &dir, &measurements).is_none());
+    let saved = dir.join("sessions").join(first.storage.as_ref().unwrap());
+    std::fs::create_dir_all(&saved).unwrap();
+    assert_eq!(resume_route(&book, &dir, &measurements), Some("NetBird"));
+    std::fs::create_dir_all(dir.join("sessions").join(second.storage.as_ref().unwrap())).unwrap();
+    std::fs::write(saved.join("last-used"), b"").unwrap();
+    assert_eq!(resume_route(&book, &dir, &measurements), Some("NetBird"));
+    measurements.get_mut("NetBird").unwrap().clear();
+    assert_eq!(resume_route(&book, &dir, &measurements), Some("Tailscale"));
+    measurements.get_mut("Tailscale").unwrap().clear();
+    assert!(resume_route(&book, &dir, &measurements).is_none());
     let mut book = Profiles::read(&dir).unwrap();
     for ip in [a, b, c] {
         assert_eq!(password_id(&book, ip, hash), first.password);

@@ -82,23 +82,23 @@ impl Dashboard {
         heading.append(&name);
         heading.append(&mode);
         hero.append(&heading);
-        let auto = gtk::Button::with_label("Conexión automática");
+        let auto = gtk::Button::with_label(tr!(auto_connect));
         auto.add_css_class("connect");
         auto.set_valign(gtk::Align::Center);
-        auto.set_tooltip_text(Some("Conectar por la ruta más fiable y rápida"));
+        auto.set_tooltip_text(Some(tr!(auto_hint)));
         hero.append(&auto);
         controls.append(&hero);
         let tools = line(8);
         tools.set_margin_top(6);
-        let title = label("Rutas VPN", "heading");
+        let title = label(tr!(vpn_routes), "heading");
         title.set_hexpand(true);
         tools.append(&title);
         let spinner = gtk::Spinner::new();
         tools.append(&spinner);
         let check = gtk::Button::from_icon_name("view-refresh-symbolic");
-        check.set_tooltip_text(Some("Volver a medir las rutas"));
+        check.set_tooltip_text(Some(tr!(measure)));
         check.add_css_class("flat");
-        check.update_property(&[gtk::accessible::Property::Label("Volver a medir las rutas")]);
+        check.update_property(&[gtk::accessible::Property::Label(tr!(measure))]);
         tools.append(&check);
         let group = column(5);
         group.append(&tools);
@@ -137,14 +137,14 @@ impl Dashboard {
             addr.add_css_class("detail");
             info.append(&addr);
             line.append(&info);
-            let recommended = label("Mejor ruta", "best");
+            let recommended = label(tr!(best_route), "best");
             recommended.set_valign(gtk::Align::Center);
             recommended.set_visible(false);
             line.append(&recommended);
             let metrics = column(3);
             let time = label("—", "metric");
             time.set_xalign(1.);
-            let detail = label("Sin medir", "muted");
+            let detail = label(tr!(unchecked), "muted");
             detail.add_css_class("detail");
             detail.set_xalign(1.);
             metrics.append(&time);
@@ -152,9 +152,10 @@ impl Dashboard {
             line.append(&metrics);
             line.append(&gtk::Image::from_icon_name("go-next-symbolic"));
             button.set_child(Some(&line));
-            button.set_tooltip_text(Some(&format!("Conectar por {name}")));
-            button.update_property(&[gtk::accessible::Property::Label(&format!(
-                "Conectar por {name}"
+            button.set_tooltip_text(Some(&tr!(connect_via, name = name)));
+            button.update_property(&[gtk::accessible::Property::Label(&tr!(
+                connect_via,
+                name = name
             ))]);
             list.append(&button);
             rows.insert(
@@ -173,7 +174,7 @@ impl Dashboard {
         let bottom = line(8);
         keep.set_hexpand(true);
         bottom.append(keep);
-        ai.set_tooltip_text(Some("Consultar Ollama local con los tiempos medidos"));
+        ai.set_tooltip_text(Some(tr!(ai_hint)));
         bottom.append(ai);
         controls.append(&bottom);
         Self {
@@ -189,7 +190,7 @@ impl Dashboard {
     pub fn update(&self, p: &crate::config::Profile) {
         self.name.set_text(&p.name);
         self.name.set_tooltip_text(Some(&p.name));
-        let mode = format!("Preferida · {}", p.mode);
+        let mode = tr!(preferred, crate::i18n::route(&p.mode));
         self.mode.set_text(&mode);
         self.mode.set_tooltip_text(Some(&mode));
         for (n, row) in &self.rows {
@@ -215,10 +216,10 @@ impl Dashboard {
             let (time, detail) = match r.get(n) {
                 Some(v) if !v.is_empty() => (
                     format!("{:.1} ms", median(v) as f64 / 1000.),
-                    format!("{}/3 respuestas", v.len()),
+                    tr!(replies, v.len()),
                 ),
-                Some(_) => ("Sin respuesta".into(), "Reintentar".into()),
-                None => ("—".into(), "Sin medir".into()),
+                Some(_) => (tr!(no_response).into(), tr!(retry).into()),
+                None => ("—".into(), tr!(unchecked).into()),
             };
             row.time.set_text(&time);
             row.detail.set_text(&detail);
@@ -231,6 +232,13 @@ impl Dashboard {
 }
 
 pub fn missing(win: &gtk::ApplicationWindow, error: &str) {
-    let page=adw::StatusPage::builder().icon_name("network-offline-symbolic").title("Revisa la configuración").description(gtk::glib::markup_escape_text(&format!("{error}\nComprueba las direcciones en ~/.config/kvm-pilot y vuelve a abrir la aplicación."))).build();
+    let page = adw::StatusPage::builder()
+        .icon_name("network-offline-symbolic")
+        .title(tr!(check_settings))
+        .description(gtk::glib::markup_escape_text(&tr!(
+            check_addresses,
+            error = error
+        )))
+        .build();
     win.set_child(Some(&page));
 }

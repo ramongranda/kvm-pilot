@@ -1,7 +1,9 @@
+include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 mod access;
 mod config;
 mod dashboard;
 mod help;
+mod i18n;
 mod motion;
 mod preferences;
 mod routes;
@@ -22,6 +24,7 @@ const APP_ID: &str = "io.github.ramongranda.KvmPilot";
 
 fn main() {
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".config/kvm-pilot");
+    i18n::initialize(&dir);
     if std::env::args().nth(1).as_deref() == Some("--check") {
         let h = config::Profiles::read(&dir).unwrap_or_else(|e| {
             eprintln!("{e}");
@@ -88,7 +91,7 @@ fn service(name: &str) {
 }
 fn explain(r: Results) -> String {
     let metrics: Vec<_> = r.values().map(|v| (v.len(), v)).collect();
-    let body = serde_json::json!({"model":"qwen2.5:3b","stream":false,"prompt":format!("En dos frases en español recomienda una ruta por número desde 1. Éxitos y tiempos HTTPS en microsegundos: {metrics:?}. Prioriza disponibilidad.")});
+    let body = serde_json::json!({"model":"qwen2.5:3b","stream":false,"prompt":tr!(prompt, metrics=metrics)});
     let out = Command::new("curl")
         .args([
             "-q",
@@ -105,7 +108,7 @@ fn explain(r: Results) -> String {
     out.ok()
         .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
         .and_then(|j| j["response"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| "Comprueba Ollama y el modelo qwen2.5:3b.".into())
+        .unwrap_or_else(|| tr!(ai_unavailable).into())
 }
 #[derive(Default)]
 struct State {
@@ -189,7 +192,7 @@ impl Pilot {
         }
         self.profile_list
             .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        for (label, new) in [("Editar perfil…", false), ("Nuevo perfil…", true)] {
+        for (label, new) in [(tr!(edit_menu), false), (tr!(new_menu), true)] {
             let b = panel_button(
                 label,
                 if new {
@@ -207,7 +210,7 @@ impl Pilot {
                 }
             });
         }
-        let quick = panel_button("Acceso rápido…", "dialog-password-symbolic");
+        let quick = panel_button(tr!(quick_menu), "dialog-password-symbolic");
         self.profile_list.append(&quick);
         let weak = Rc::downgrade(self);
         quick.connect_clicked(move |_| {
@@ -216,7 +219,7 @@ impl Pilot {
                 access::dialog(&p);
             }
         });
-        let certs = panel_button("Certificados…", "security-high-symbolic");
+        let certs = panel_button(tr!(certificates_menu), "security-high-symbolic");
         self.profile_list.append(&certs);
         let weak = Rc::downgrade(self);
         certs.connect_clicked(move |_| {
@@ -225,7 +228,7 @@ impl Pilot {
                 preferences::certificates(&p);
             }
         });
-        let history = panel_button("Historial del perfil…", "document-open-recent-symbolic");
+        let history = panel_button(tr!(history_menu), "document-open-recent-symbolic");
         self.profile_list.append(&history);
         let weak = Rc::downgrade(self);
         history.connect_clicked(move |_| {
@@ -270,7 +273,7 @@ impl Pilot {
     fn home(&self) {
         self.video_fullscreen.set(false);
         self.update_footer();
-        self.motion.stop("Sesión cerrada.");
+        self.motion.stop(tr!(closed));
         self.motion.menu.set_visible(false);
         let mut st = self.state.borrow_mut();
         if let Some(web) = st.web.take() {
@@ -313,6 +316,10 @@ impl Pilot {
     }
 
     fn measure(self: &Rc<Self>, mode: String, watch: bool) {
+        self.measure_route(mode, watch, None)
+    }
+
+    fn measure_route(self: &Rc<Self>, mode: String, watch: bool, reconnect: Option<String>) {
         let mut st = self.state.borrow_mut();
         if watch && st.busy {
             return;
@@ -321,7 +328,9 @@ impl Pilot {
         st.epoch += 1;
         let epoch = st.epoch;
         let mut h = self.profile().hosts;
-        if watch && st.failures < 1 {
+        if let Some(route) = &reconnect {
+            h.retain(|n, _| n == route)
+        } else if watch && st.failures < 1 {
             h.retain(|n, _| n == &st.current)
         } else if h.contains_key(&mode) {
             h.retain(|n, _| n == &mode)
@@ -329,18 +338,17 @@ impl Pilot {
         drop(st);
         if !watch {
             if !mode.is_empty() {
-                self.motion
-                    .stop("Movimiento detenido al cambiar de conexión.");
+                self.motion.stop(tr!(motion_route));
                 self.motion.menu.set_sensitive(false);
             }
             self.dashboard.busy(true);
             self.menu.set_sensitive(false);
             self.sidebar.set_enable_show_gesture(false);
-            self.status.set_text("Comprobando GL-KVM…");
+            self.status.set_text(tr!(checking));
         }
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let requested = mode.clone();
+            let requested = reconnect.unwrap_or_else(|| mode.clone());
             let result = gtk::gio::spawn_blocking(move || {
                 if !watch {
                     service(&requested)
@@ -367,24 +375,31 @@ impl Pilot {
             self.dashboard.results(&result);
             if mode.is_empty() {
                 text = match best(&result) {
-                    Some(n) => format!(
-                        "{} de {} rutas disponibles  ·  Recomendada: {n}",
+                    Some(n) => tr!(
+                        available,
                         result.values().filter(|v| !v.is_empty()).count(),
-                        self.profile().hosts.len()
+                        self.profile().hosts.len(),
+                        n = n
                     ),
-                    None => "El KVM no responde. Revisa las VPN y vuelve a medir.".into(),
+                    None => tr!(unreachable).into(),
                 };
             } else if best(&result).is_none() {
-                text = "No se pudo conectar. Comprueba la VPN o elige otra ruta.".into();
+                text = tr!(failed).into();
             }
             st.last = result.clone();
             self.ai.set_sensitive(true);
         }
-        if let Some(n) = best(&result) {
+        let resume = if mode == AUTO && !watch && st.web.is_none() {
+            access::resume_route(&self.profiles.borrow(), &self.dir, &result)
+        } else {
+            None
+        };
+        if let Some(n) = resume.or_else(|| best(&result)) {
             if !mode.is_empty() && (!watch || st.failures > 0) {
-                text = format!(
-                    "{n}  ·  {:.1} ms  ·  F11 Pantalla completa",
-                    routes::median(&result[n]) as f64 / 1000.
+                text = tr!(
+                    connection_status,
+                    routes::median(&result[n]) as f64 / 1000.,
+                    n = n
                 );
                 st.mode = mode.clone();
                 if st.current != n
@@ -394,7 +409,7 @@ impl Pilot {
                 }
                 st.current = n.into();
                 if !watch && self.remember(Some(&mode)).is_err() {
-                    text.push_str(" · No se pudo guardar")
+                    text.push_str(tr!(save_failed))
                 }
                 let profile = self.profile();
                 let web = st.web.get_or_insert_with(|| {
@@ -422,9 +437,9 @@ impl Pilot {
             }
             st.failures = 0;
         } else if watch {
-            self.motion.stop("Conexión perdida.");
+            self.motion.stop(tr!(lost));
             st.failures = st.failures.saturating_add(1);
-            text = "Sin respuesta · Reintentando…".into();
+            text = tr!(retrying).into();
         }
         self.status.set_text(&text);
     }
@@ -452,15 +467,15 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     win.set_titlebar(Some(&header));
     let menu = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-symbolic")
-        .tooltip_text("Conexiones y perfiles")
+        .tooltip_text(tr!(sidebar))
         .build();
-    menu.update_property(&[gtk::accessible::Property::Label("Conexiones y perfiles")]);
+    menu.update_property(&[gtk::accessible::Property::Label(tr!(sidebar))]);
     header.pack_start(&menu);
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 3);
     panel.add_css_class("pilot-panel");
     let options = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let profile_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    for (title, list) in [("Conexiones", &options), ("Perfiles", &profile_list)] {
+    for (title, list) in [(tr!(connections), &options), (tr!(profiles), &profile_list)] {
         let heading = gtk::Label::builder().label(title).xalign(0.).build();
         heading.add_css_class("heading");
         panel.append(&heading);
@@ -483,7 +498,9 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         .min_sidebar_width(250.)
         .max_sidebar_width(320.)
         .build();
-    drawer.append(&help::footer(win, &sidebar));
+    let footer = help::footer(win, &sidebar);
+    footer.append(&i18n::button(win, &dir, &sidebar));
+    drawer.append(&footer);
     menu.bind_property("active", &sidebar, "show-sidebar")
         .bidirectional()
         .sync_create()
@@ -494,7 +511,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     outer.append(&viewer);
     let restore = gtk::Button::builder()
         .icon_name("view-restore-symbolic")
-        .tooltip_text("Restaurar KVM Pilot · F11")
+        .tooltip_text(tr!(restore))
         .action_name("win.fullscreen")
         .halign(gtk::Align::Start)
         .margin_start(12)
@@ -503,9 +520,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         .visible(false)
         .css_classes(["restore"])
         .build();
-    restore.update_property(&[gtk::accessible::Property::Label(
-        "Salir de pantalla completa",
-    )]);
+    restore.update_property(&[gtk::accessible::Property::Label(tr!(exit_fullscreen))]);
     viewer.add_overlay(&restore);
 
     // Observe movement before WebKit handles it, without intercepting remote input.
@@ -524,11 +539,11 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     let button = restore.clone();
     edge.connect_leave(move |_| button.set_visible(false));
     viewer.add_controller(edge);
-    let keep = gtk::CheckButton::with_label("Conectar al iniciar");
-    keep.set_tooltip_text(Some("Conectar al iniciar con el último modo elegido"));
+    let keep = gtk::CheckButton::with_label(tr!(startup));
+    keep.set_tooltip_text(Some(tr!(startup_hint)));
     keep.set_active(saved.is_some());
     let status = gtk::Label::builder()
-        .label("Selecciona una ruta o compara las disponibles")
+        .label(tr!(select_compare))
         .wrap(true)
         .css_classes(["foot"])
         .max_width_chars(65)
@@ -536,11 +551,11 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     outer.append(&status);
     let fullscreen = gtk::Button::from_icon_name("view-fullscreen-symbolic");
     fullscreen.set_visible(false);
-    fullscreen.set_tooltip_text(Some("Pantalla completa · F11 para salir"));
+    fullscreen.set_tooltip_text(Some(tr!(fullscreen_hint)));
     header.pack_end(&fullscreen);
     let motion = motion::Motion::new();
     header.pack_end(&motion.menu);
-    let ai = gtk::Button::with_label("Diagnóstico IA");
+    let ai = gtk::Button::with_label(tr!(ai));
     let dashboard = dashboard::Dashboard::new(hosts, &keep, &ai, &stack);
     ai.set_sensitive(false);
     let p = Rc::new(Pilot {
@@ -565,7 +580,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     p.dashboard.update(&profile);
     for name in std::iter::once(AUTO).chain(hosts.keys().map(String::as_str)) {
         let item = panel_button(
-            name,
+            i18n::route(name),
             if name == AUTO {
                 "network-transmit-receive-symbolic"
             } else {
@@ -598,10 +613,10 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
             && p.remember(None).is_err()
         {
             k.set_active(p.profile().start);
-            p.status.set_text("No se pudo guardar la preferencia")
+            p.status.set_text(tr!(preference_error))
         }
     });
-    for (label, forget) in [("Volver al inicio", false), ("Olvidar elección", true)] {
+    for (label, forget) in [(tr!(home), false), (tr!(forget_choice), true)] {
         let b = panel_button(
             label,
             if forget {
@@ -623,7 +638,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
                     p.status.set_text(&e);
                     return;
                 }
-                p.status.set_text("Selecciona una ruta");
+                p.status.set_text(tr!(select_route));
             }
         });
     }
@@ -634,7 +649,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
             p.dashboard.busy(true);
             p.menu.set_sensitive(false);
             p.sidebar.set_enable_show_gesture(false);
-            p.status.set_text("Consultando Ollama…");
+            p.status.set_text(tr!(asking));
             glib::spawn_future_local(async move {
                 let names = r.keys().cloned().collect::<Vec<_>>().join(" · ");
                 let answer = gtk::gio::spawn_blocking(move || explain(r))
@@ -694,7 +709,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
             && let Some(p) = weak.upgrade()
             && p.motion.active()
         {
-            p.motion.stop("Movimiento detenido.");
+            p.motion.stop(tr!(stopped));
             return glib::Propagation::Stop;
         }
         if key == gtk::gdk::Key::F11 {
@@ -725,6 +740,7 @@ mod tests {
     #[test]
     #[ignore = "requires a graphical desktop"]
     fn selector_and_menu() {
+        i18n::test_language();
         adw::init().unwrap();
         let app = adw::Application::builder()
             .application_id("io.github.ramongranda.KvmPilot.Test")
@@ -767,12 +783,12 @@ mod tests {
         let panel = pilot.sidebar.sidebar().unwrap();
         pilot.menu.set_active(true);
         assert!(pilot.sidebar.shows_sidebar());
-        assert!(find(&home, "Conexión automática").is_some());
+        assert!(find(&home, tr!(auto_connect)).is_some());
         assert!(find(&panel, "NetBird").is_some());
-        for name in ["Volver al inicio", "Olvidar elección", "NetBird"] {
+        for name in [tr!(home), tr!(forget_choice), "NetBird"] {
             assert!(find(&panel, name).unwrap().has_css_class("flat"));
         }
-        find(&panel, "Olvidar elección").unwrap().emit_clicked();
+        find(&panel, tr!(forget_choice)).unwrap().emit_clicked();
         assert!(!pilot.menu.is_active());
         let bar = header.downcast_ref::<gtk::HeaderBar>().unwrap();
         assert_eq!(
@@ -823,13 +839,15 @@ mod tests {
                 .filter_map(|w| w.downcast::<gtk::Window>().ok())
                 .find(|w| w.is_visible() && w.transient_for().as_ref() == Some(win.upcast_ref()))
                 .unwrap();
-            if label == "Acerca de" {
+            if label == "EN" || label == "ES" {
+                assert_eq!(dialog.title().as_deref(), Some(tr!(language)));
+            } else if label == tr!(about) {
                 assert_eq!(
                     dialog.downcast_ref::<adw::AboutWindow>().unwrap().version(),
                     env!("CARGO_PKG_VERSION")
                 );
             } else {
-                assert_eq!(dialog.title().as_deref(), Some("Ayuda de KVM Pilot"));
+                assert_eq!(dialog.title().as_deref(), Some(tr!(help_title)));
             }
             dialog
         };
@@ -879,12 +897,15 @@ mod tests {
             pilot.motion.menu.set_visible(false);
             pilot.menu.set_active(true);
             capture(win.upcast_ref(), "drawer-light");
-            let info = open_info("Ayuda");
+            let language = open_info(if i18n::english() { "EN" } else { "ES" });
+            capture(&language, "language");
+            language.close();
+            let info = open_info(tr!(help));
             capture(&info, "help");
             info.close();
             pilot.menu.set_active(false);
             pilot.dashboard.busy(true);
-            pilot.status.set_text("Comprobando GL-KVM…");
+            pilot.status.set_text(tr!(checking));
             capture(win.upcast_ref(), "loading");
             for v in results.values_mut() {
                 v.clear()
@@ -897,19 +918,19 @@ mod tests {
                 .default_width(450)
                 .default_height(520)
                 .build();
-            dashboard::missing(&empty, "Sin rutas válidas");
+            dashboard::missing(&empty, tr!(no_routes));
             empty.present();
             capture(empty.upcast_ref(), "empty");
             empty.close();
             style.set_color_scheme(adw::ColorScheme::ForceDark);
-            let info = open_info("Acerca de");
+            let info = open_info(tr!(about));
             capture(&info, "about");
             info.close();
             preferences::edit(&pilot, false);
             let edit = gtk::Window::list_toplevels()
                 .into_iter()
                 .filter_map(|w| w.downcast::<gtk::Window>().ok())
-                .find(|w| w.title().as_deref() == Some("Editar perfil"))
+                .find(|w| w.title().as_deref() == Some(tr!(edit_profile)))
                 .unwrap();
             capture(&edit, "editor");
             edit.close();
@@ -950,7 +971,7 @@ mod tests {
                 .block_on(web.evaluate_javascript_future(js, None, None))
                 .unwrap()
         };
-        for label in ["Ayuda", "Acerca de"] {
+        for label in [tr!(help), tr!(about)] {
             open_info(label).close();
             assert_eq!(stack.visible_child().as_ref(), Some(web.upcast_ref()));
         }
@@ -1019,7 +1040,7 @@ mod tests {
         }
         pilot.motion.prepare(pilot.profile().motion);
         pilot.motion.menu.popup();
-        let start = find(pilot.motion.menu.upcast_ref(), "Guardar e iniciar").unwrap();
+        let start = find(pilot.motion.menu.upcast_ref(), tr!(start)).unwrap();
         start.emit_clicked();
         wait_for(|| {
             pilot.motion.menu.icon_name().as_deref() == Some("input-mouse-symbolic")
@@ -1027,7 +1048,7 @@ mod tests {
         });
         assert!(pilot.motion.menu.label().is_none());
         assert!(pilot.motion.active());
-        find(pilot.motion.menu.upcast_ref(), "Detener")
+        find(pilot.motion.menu.upcast_ref(), tr!(stop))
             .unwrap()
             .emit_clicked();
         assert!(!pilot.motion.active());
