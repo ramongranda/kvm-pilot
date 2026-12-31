@@ -207,3 +207,49 @@ pub fn history(p: &Rc<Pilot>) {
     }
     dialog.present();
 }
+
+pub fn certificates(p: &Rc<Pilot>) {
+    let Some(win) = p.win.upgrade() else { return };
+    let pins = p.profiles.borrow().certificates();
+    let message = if pins.is_empty() {
+        "No hay excepciones guardadas. Si un certificado no es válido, verifica su huella y elige «Aceptar y recordar» al conectar.".to_string()
+    } else {
+        let lines = pins
+            .iter()
+            .map(|(ip, c)| format!("{ip}\n{}", crate::view::fingerprint(&c.sha256)))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        format!(
+            "Huellas SHA-256 aceptadas para este perfil\n\n{lines}\n\nOlvidarlas cerrará el visor de este perfil."
+        )
+    };
+    let dialog = gtk::MessageDialog::builder()
+        .transient_for(&win)
+        .modal(true)
+        .destroy_with_parent(true)
+        .text("Certificados del perfil")
+        .secondary_text(message)
+        .build();
+    dialog.add_button("Cerrar", gtk::ResponseType::Cancel);
+    if !pins.is_empty() {
+        dialog.add_button("Olvidar certificados", gtk::ResponseType::Accept);
+    }
+    let weak = Rc::downgrade(p);
+    dialog.connect_response(move |d, r| {
+        d.close();
+        if r == gtk::ResponseType::Accept
+            && let Some(p) = weak.upgrade()
+        {
+            let result = p.profiles.borrow_mut().forget_certs(&p.dir);
+            match result {
+                Ok(()) => {
+                    p.home();
+                    p.status
+                        .set_text("Certificados olvidados. Se comprobarán al conectar.")
+                }
+                Err(e) => p.status.set_text(&e),
+            }
+        }
+    });
+    dialog.present();
+}

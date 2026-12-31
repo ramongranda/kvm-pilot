@@ -1,5 +1,5 @@
 use crate::routes::{AUTO, Hosts};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, net::Ipv4Addr, path::Path};
 
 pub fn load(dir: &Path) -> Result<Hosts, String> {
     let path = dir.join("hosts.toml");
@@ -57,9 +57,18 @@ pub struct Profile {
     pub window: u32,
     pub zoom: u32,
 }
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Certificate {
+    pub sha256: String,
+    pub errors: u32,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Profiles {
     pub selected: usize,
+    // Outside preference history so restoring an old profile never restores trust.
+    #[serde(default)]
+    trusted: BTreeMap<usize, BTreeMap<Ipv4Addr, Certificate>>,
     #[serde(default)]
     history: std::collections::BTreeMap<usize, Vec<Profile>>,
     pub items: Vec<Profile>,
@@ -69,6 +78,7 @@ impl Profiles {
         let mode = recall(dir, &hosts);
         Self {
             selected: 0,
+            trusted: Default::default(),
             history: Default::default(),
             items: vec![Profile {
                 name: "GL-KVM".into(),
@@ -116,6 +126,28 @@ impl Profiles {
         }
         Ok(())
     }
+    pub fn certificates(&self) -> BTreeMap<Ipv4Addr, Certificate> {
+        self.trusted
+            .get(&self.selected)
+            .cloned()
+            .unwrap_or_default()
+    }
+    pub fn trust(&mut self, dir: &Path, ip: Ipv4Addr, pin: Certificate) -> Result<(), String> {
+        if !self.active().hosts.values().any(|addr| *addr == ip) {
+            return Err("La dirección no pertenece al perfil activo".into());
+        }
+        let mut next = self.clone();
+        next.trusted
+            .entry(next.selected)
+            .or_default()
+            .insert(ip, pin);
+        self.commit(dir, next)
+    }
+    pub fn forget_certs(&mut self, dir: &Path) -> Result<(), String> {
+        let mut next = self.clone();
+        next.trusted.remove(&next.selected);
+        self.commit(dir, next)
+    }
     pub fn previous(&self) -> &[Profile] {
         self.history.get(&self.selected).map_or(&[], Vec::as_slice)
     }
@@ -149,12 +181,16 @@ impl Profiles {
         let mut next = self.clone();
         if new {
             next.selected = next.items.len();
+            next.trusted.remove(&next.selected);
             next.items.push(profile)
         } else {
             if &profile != self.active() {
                 let history = next.history.entry(next.selected).or_default();
                 history.retain(|p| p != &profile && p != self.active());
                 history.push(self.active().clone());
+            }
+            if let Some(pins) = next.trusted.get_mut(&next.selected) {
+                pins.retain(|ip, _| profile.hosts.values().any(|addr| addr == ip));
             }
             next.items[next.selected] = profile;
         }
@@ -208,5 +244,39 @@ fn profiles_round_trip_without_overwriting_other_choices() {
     book.switch(&dir, 0).unwrap();
     assert_eq!(Profiles::read(&dir).unwrap().active().zoom, 100);
     assert!(book.switch(&dir, 99).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn remembered_certificates_are_scoped_and_revocable() {
+    let dir = std::env::temp_dir().join(format!("pilot-tls-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let ip = "192.0.2.1".parse().unwrap();
+    let other = "192.0.2.2".parse().unwrap();
+    let mut book = Profiles::from_hosts(&dir, Hosts::from([("A".into(), ip), ("B".into(), other)]));
+    let pin = Certificate {
+        sha256: "a".repeat(64),
+        errors: 3,
+    };
+    book.trust(&dir, ip, pin.clone()).unwrap();
+    let mut book = Profiles::read(&dir).unwrap();
+    assert_eq!(book.certificates().get(&ip), Some(&pin));
+    assert!(!book.certificates().contains_key(&other));
+    let mut second = book.active().clone();
+    second.name = "Otro".into();
+    book.store(&dir, second, true).unwrap();
+    assert!(book.certificates().is_empty());
+    book.switch(&dir, 0).unwrap();
+    let original = book.active().clone();
+    let mut changed = original.clone();
+    changed
+        .hosts
+        .insert("A".into(), "192.0.2.3".parse().unwrap());
+    book.store(&dir, changed, false).unwrap();
+    book.store(&dir, original, false).unwrap();
+    assert!(book.certificates().is_empty());
+    book.trust(&dir, ip, pin).unwrap();
+    book.forget_certs(&dir).unwrap();
+    assert!(Profiles::read(&dir).unwrap().certificates().is_empty());
     fs::remove_dir_all(dir).unwrap();
 }

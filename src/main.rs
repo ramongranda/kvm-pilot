@@ -107,7 +107,7 @@ struct State {
     web: Option<webkit6::WebView>,
 }
 struct Pilot {
-    profiles: RefCell<config::Profiles>,
+    profiles: Rc<RefCell<config::Profiles>>,
     profile_menu: gtk::MenuButton,
     profile_list: gtk::Box,
     dir: PathBuf,
@@ -164,6 +164,16 @@ impl Pilot {
                 }
             });
         }
+        let certs = gtk::Button::with_label("Certificados…");
+        certs.add_css_class("flat");
+        self.profile_list.append(&certs);
+        let weak = Rc::downgrade(self);
+        certs.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.profile_menu.popdown();
+                preferences::certificates(&p);
+            }
+        });
         let history = gtk::Button::with_label("Historial del perfil…");
         history.add_css_class("flat");
         self.profile_list.append(&history);
@@ -290,7 +300,7 @@ impl Pilot {
                 }
                 let profile = self.profile();
                 let web = st.web.get_or_insert_with(|| {
-                    let web = view::create();
+                    let web = view::create(self.profiles.clone(), self.dir.clone());
                     self.stack.add_named(&web, Some("console"));
                     web
                 });
@@ -374,7 +384,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     let dashboard = dashboard::Dashboard::new(hosts, &keep, &ai, &stack);
     ai.set_sensitive(false);
     let p = Rc::new(Pilot {
-        profiles: RefCell::new(profiles),
+        profiles: Rc::new(RefCell::new(profiles)),
         profile_menu,
         profile_list,
         dir,
@@ -658,7 +668,7 @@ mod tests {
         wait_for(|| !pilot.state.borrow().busy);
         assert!(pilot.keep.is_active());
         assert!(pilot.profile().start);
-        let web = view::create();
+        let web = view::create(pilot.profiles.clone(), dir.clone());
         stack.add_named(&web, Some("console"));
         stack.set_visible_child_name("console");
         win.maximize();

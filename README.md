@@ -43,7 +43,13 @@ En el primer cambio se crea `~/.config/kvm-pilot/profiles.json` con permisos de 
 
 ## Seguridad
 
-Las sondas leen hasta 8 KiB de la portada sin cookies ni credenciales y sin validar el certificado. El título GLKVM permite detectar el servicio pero no demuestra su identidad. El visor usa una sesión efímera independiente. Ante un error TLS, contrasta la huella SHA-256 con una referencia de confianza antes de aceptar el certificado para ese host durante la sesión. Las excepciones no se guardan al cerrar el visor.
+Las sondas leen hasta 8 KiB de la portada sin cookies ni credenciales y sin validar el certificado. El título GLKVM permite detectar el servicio pero no demuestra su identidad. El visor usa una sesión efímera independiente y acepta automáticamente los certificados válidos. Si hay un error TLS, contrasta la huella SHA-256 con una referencia de confianza antes de continuar.
+
+- **Solo esta sesión** permite entrar una vez sin guardar la excepción en disco.
+- **Aceptar y recordar** guarda la huella y los errores autorizados en profiles.json para esa IP y ese perfil. El visor vuelve a preguntar si cambia el certificado con errores o aparece un fallo adicional. No se guardan excepciones para certificados revocados, algoritmos inseguros o errores genéricos.
+- **Perfiles → Certificados → Olvidar certificados** borra las excepciones del perfil activo y cierra su visor. El historial de preferencias no restaura la confianza eliminada.
+
+Cada IP se confirma de forma independiente, aunque varias rutas lleven al mismo equipo. Recordar una excepción no renueva el certificado del dispositivo ni guarda la contraseña.
 
 ## Verificación
 
