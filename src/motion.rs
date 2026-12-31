@@ -66,13 +66,49 @@ pub struct Motion {
     fields: gtk::Grid,
     view: glib::WeakRef<WebView>,
 }
+pub(crate) enum Indicator {
+    Idle,
+    Starting,
+    Running,
+    Paused,
+}
+
 impl Motion {
+    pub(crate) fn indicate(&self, state: Indicator) {
+        let (icon, description) = match state {
+            Indicator::Idle => (
+                "input-mouse-symbolic",
+                "Movimiento automático del ratón remoto",
+            ),
+            Indicator::Starting => (
+                "content-loading-symbolic",
+                "Iniciando movimiento del ratón…",
+            ),
+            Indicator::Running => (
+                "input-mouse-symbolic",
+                "Ratón activo · Ctrl + Mayús + M para detener",
+            ),
+            Indicator::Paused => (
+                "media-playback-pause-symbolic",
+                "Ratón en pausa · Ctrl + Mayús + M para detener",
+            ),
+        };
+        if self.menu.tooltip_text().as_deref() == Some(description) {
+            return;
+        }
+        self.menu.set_icon_name(icon);
+        self.menu.set_tooltip_text(Some(description));
+        self.menu
+            .update_property(&[gtk::accessible::Property::Label(description)]);
+        if matches!(state, Indicator::Idle) {
+            self.menu.remove_css_class("motion-on");
+        } else {
+            self.menu.add_css_class("motion-on");
+        }
+    }
+
     pub fn new() -> Self {
-        let menu = gtk::MenuButton::builder()
-            .label("Ratón")
-            .tooltip_text("Movimiento automático del ratón remoto")
-            .visible(false)
-            .build();
+        let menu = gtk::MenuButton::builder().visible(false).build();
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
@@ -109,7 +145,7 @@ impl Motion {
         let toggle = gtk::Button::with_label("Guardar e iniciar");
         toggle.add_css_class("suggested-action");
         body.append(&toggle);
-        Self {
+        let motion = Self {
             menu,
             fields,
             view: glib::WeakRef::new(),
@@ -120,7 +156,9 @@ impl Motion {
             toggle,
             running: Cell::new(false),
             generation: Cell::new(0),
-        }
+        };
+        motion.indicate(Indicator::Idle);
+        motion
     }
     pub fn bind(&self, p: &Rc<Pilot>) {
         let weak = Rc::downgrade(p);
@@ -154,8 +192,7 @@ impl Motion {
             self.view.set(None);
         }
         self.running.set(false);
-        self.menu.set_label("Ratón");
-        self.menu.remove_css_class("motion-on");
+        self.indicate(Indicator::Idle);
         self.fields.set_sensitive(true);
         self.toggle.set_label("Guardar e iniciar");
         self.toggle.remove_css_class("destructive-action");
@@ -198,8 +235,7 @@ impl Motion {
         self.view.set(Some(&web));
         self.running.set(true);
         self.fields.set_sensitive(false);
-        self.menu.add_css_class("motion-on");
-        self.menu.set_label("Iniciando…");
+        self.indicate(Indicator::Starting);
         self.toggle.set_label("Detener");
         self.toggle.remove_css_class("suggested-action");
         self.toggle.add_css_class("destructive-action");
@@ -225,12 +261,12 @@ impl Motion {
                 }
                 match result.as_str() {
                     "active" | "sent" | "pause" => {
-                        let label = if result == "pause" {
-                            "En pausa"
+                        let (label, state) = if result == "pause" {
+                            ("En pausa", Indicator::Paused)
                         } else {
-                            "Ratón activo"
+                            ("Ratón activo", Indicator::Running)
                         };
-                        m.menu.set_label(label);
+                        m.indicate(state);
                         m.feedback.set_text(&format!(
                             "{label} · quedan {} min.\nCtrl + Mayús + M para detener.",
                             until.saturating_sub(millis()).div_ceil(60_000)

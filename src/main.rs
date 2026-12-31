@@ -794,6 +794,11 @@ mod tests {
             assert!(pilot.dashboard.auto.grab_focus());
             assert!(pilot.dashboard.auto.is_focus());
             capture(win.upcast_ref(), "dark");
+            pilot.motion.menu.set_visible(true);
+            pilot.motion.indicate(motion::Indicator::Running);
+            capture(win.upcast_ref(), "mouse-dark");
+            pilot.motion.indicate(motion::Indicator::Idle);
+            pilot.motion.menu.set_visible(false);
             pilot.menu.set_active(true);
             capture(win.upcast_ref(), "drawer-dark");
             pilot.menu.set_active(false);
@@ -802,6 +807,11 @@ mod tests {
             results.insert("ZeroTier".into(), vec![]);
             pilot.finish(String::new(), false, results.clone());
             capture(win.upcast_ref(), "light");
+            pilot.motion.menu.set_visible(true);
+            pilot.motion.indicate(motion::Indicator::Running);
+            capture(win.upcast_ref(), "mouse-light");
+            pilot.motion.indicate(motion::Indicator::Idle);
+            pilot.motion.menu.set_visible(false);
             pilot.menu.set_active(true);
             capture(win.upcast_ref(), "drawer-light");
             pilot.menu.set_active(false);
@@ -932,12 +942,17 @@ mod tests {
         pilot.motion.menu.popup();
         let start = find(pilot.motion.menu.upcast_ref(), "Guardar e iniciar").unwrap();
         start.emit_clicked();
-        wait_for(|| pilot.motion.menu.label().as_deref() == Some("Ratón activo"));
+        wait_for(|| {
+            pilot.motion.menu.icon_name().as_deref() == Some("input-mouse-symbolic")
+                && pilot.motion.menu.has_css_class("motion-on")
+        });
+        assert!(pilot.motion.menu.label().is_none());
         assert!(pilot.motion.active());
         find(pilot.motion.menu.upcast_ref(), "Detener")
             .unwrap()
             .emit_clicked();
         assert!(!pilot.motion.active());
+        assert!(!pilot.motion.menu.has_css_class("motion-on"));
         pilot.motion.menu.popdown();
         glib::MainContext::default().block_on(motion::exercise(&web));
         glib::MainContext::default().block_on(access::exercise(&web, &dir));

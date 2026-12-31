@@ -45,12 +45,12 @@ En el primer cambio se crea `~/.config/kvm-pilot/profiles.json` con permisos de 
 
 ## Movimiento automático del ratón remoto
 
-Con una sesión abierta, selecciona el modo de ratón absoluto en el GL-KVM. Abre **Ratón** en la cabecera de KVM Pilot, escoge los ajustes y pulsa **Guardar e iniciar**. La aplicación recuerda los valores en el perfil y su historial. Cada sesión comienza con el movimiento desactivado.
+Con una sesión abierta, selecciona el modo de ratón absoluto en el GL-KVM. Abre el icono del ratón en la cabecera de KVM Pilot, escoge los ajustes y pulsa **Guardar e iniciar**. La aplicación recuerda los valores en el perfil y su historial. Cada sesión comienza con el movimiento desactivado.
 
 - **Mínimo** alterna entre dos posiciones separadas por dos píxeles del visor. Usa como referencia la última posición manual dentro de la imagen desde la activación o, si todavía no la hay, el centro. El primer movimiento puede desplazar el puntero al centro.
 - **Recorrido** sigue ocho posiciones de una elipse en la zona central, una por intervalo.
 - El intervalo es de 5 a 300 segundos y la duración de 1 a 480 minutos. La entrada manual en el visor reinicia la espera. La duración incluye las pausas.
-- Pulsa **Ratón activo → Detener** o **Ctrl + Mayús + M** dentro de la ventana, incluso a pantalla completa. El cambio de ruta o perfil, la pérdida de conexión detectada y el cierre del visor detienen el movimiento. El límite de tiempo detiene el movimiento y mantiene la sesión abierta.
+- El icono se ilumina en turquesa durante el movimiento y muestra el símbolo de pausa cuando intervienes. Pulsa el icono y elige **Detener** o **Ctrl + Mayús + M** dentro de la ventana, incluso a pantalla completa. El cambio de ruta o perfil, la pérdida de conexión detectada y el cierre del visor detienen el movimiento. El límite de tiempo detiene el movimiento y mantiene la sesión abierta.
 
 El control envía solo eventos de movimiento al área de vídeo de la consola web del GL-KVM. No genera clics ni teclas, no mueve el cursor de Ubuntu y no cambia el interruptor Mouse Jiggle del dispositivo. Si ese interruptor está activo, sigue funcionando de forma independiente. La compatibilidad depende de la estructura del visor del firmware y del modo absoluto. El indicador refleja el estado del temporizador local, sin confirmación del ordenador remoto.
 
