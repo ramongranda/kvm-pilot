@@ -11,5 +11,6 @@ Type=Application
 Name=KVM Pilot
 Exec=env GSK_RENDERER=cairo GST_PLUGIN_FEATURE_RANK=avdec_h264:MAX,vah264dec:NONE,nvh264dec:NONE "$HOME/.local/bin/kvm-pilot"
 Icon=io.github.ramongranda.KvmPilot
+StartupWMClass=kvm-pilot
 Categories=Network;RemoteAccess;
 DESKTOP

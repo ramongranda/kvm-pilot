@@ -10,6 +10,8 @@ use routes::{AUTO, Results, best, scan, summary};
 use std::{cell::RefCell, path::PathBuf, process::Command, rc::Rc};
 use webkit6::prelude::*;
 
+const APP_ID: &str = "io.github.ramongranda.KvmPilot";
+
 fn main() {
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".config/kvm-pilot");
     if std::env::args().nth(1).as_deref() == Some("--check") {
@@ -22,9 +24,8 @@ fn main() {
         std::process::exit(if best(&r).is_some() { 0 } else { 1 });
     }
     let start = std::time::Instant::now();
-    let app = adw::Application::builder()
-        .application_id("io.github.ramongranda.KvmPilot.Native")
-        .build();
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| gtk::Window::set_default_icon_name(APP_ID));
     app.connect_activate(move |app| {
         if let Some(win) = app.active_window() {
             win.present();
@@ -32,6 +33,7 @@ fn main() {
         }
         let win = gtk::ApplicationWindow::builder()
             .application(app)
+            .icon_name(APP_ID)
             .title("KVM Pilot")
             .default_width(640)
             .default_height(560)
@@ -351,6 +353,14 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     let hosts = &profile.hosts;
     let saved = profile.start.then(|| profile.mode.clone());
     let header = gtk::HeaderBar::new();
+    let brand = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    let mark = gtk::Image::from_icon_name(APP_ID);
+    mark.set_pixel_size(22);
+    brand.append(&mark);
+    let title = gtk::Label::new(Some("KVM Pilot"));
+    title.add_css_class("heading");
+    brand.append(&title);
+    header.set_title_widget(Some(&brand));
     header.set_decoration_layout(Some(":minimize,maximize,close"));
     win.set_titlebar(Some(&header));
     let menu = gtk::MenuButton::builder()

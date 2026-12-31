@@ -68,7 +68,7 @@ impl Dashboard {
             .build();
         stack.add_named(&scroll, Some("home"));
         let hero = line(12);
-        let icon = gtk::Image::from_icon_name("io.github.ramongranda.KvmPilot");
+        let icon = gtk::Image::from_icon_name(crate::APP_ID);
         icon.set_pixel_size(54);
         hero.append(&icon);
         let heading = column(1);
