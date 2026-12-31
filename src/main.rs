@@ -9,7 +9,12 @@ mod view;
 
 use adw::{glib, gtk, prelude::*};
 use routes::{AUTO, Results, best, scan, summary};
-use std::{cell::RefCell, path::PathBuf, process::Command, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    process::Command,
+    rc::Rc,
+};
 use webkit6::prelude::*;
 
 const APP_ID: &str = "io.github.ramongranda.KvmPilot";
@@ -126,6 +131,7 @@ struct Pilot {
     ai: gtk::Button,
     motion: motion::Motion,
     fullscreen: gtk::Button,
+    video_fullscreen: Cell<bool>,
 }
 
 fn panel_button(text: &str, icon: &str) -> gtk::Button {
@@ -228,7 +234,41 @@ impl Pilot {
             }
         });
     }
+    fn update_footer(&self) {
+        let native = self.win.upgrade().is_some_and(|w| w.is_fullscreen());
+        self.status
+            .set_visible(!native && !self.video_fullscreen.get());
+    }
+
+    fn add_console(self: &Rc<Self>, web: &webkit6::WebView) {
+        self.stack.add_named(web, Some("console"));
+        self.video_fullscreen.set(false);
+        self.update_footer();
+        // Handle HTML fullscreen locally so WebKit never toggles the GTK window.
+        let weak = Rc::downgrade(self);
+        let set_video = move |web: &webkit6::WebView, expanded: bool| {
+            if let Some(p) = weak.upgrade()
+                && web.parent().as_ref() == Some(p.stack.upcast_ref())
+            {
+                p.video_fullscreen.set(expanded);
+                p.update_footer();
+            }
+            true
+        };
+        let enter = set_video.clone();
+        web.connect_enter_fullscreen(move |web| enter(web, true));
+        let leave = set_video.clone();
+        web.connect_leave_fullscreen(move |web| leave(web, false));
+        web.connect_load_changed(move |web, event| {
+            if event == webkit6::LoadEvent::Committed {
+                set_video(web, false);
+            }
+        });
+    }
+
     fn home(&self) {
+        self.video_fullscreen.set(false);
+        self.update_footer();
         self.motion.stop("Sesión cerrada.");
         self.motion.menu.set_visible(false);
         let mut st = self.state.borrow_mut();
@@ -313,7 +353,7 @@ impl Pilot {
             }
         });
     }
-    fn finish(&self, mode: String, watch: bool, result: Results) {
+    fn finish(self: &Rc<Self>, mode: String, watch: bool, result: Results) {
         self.motion.menu.set_sensitive(true);
         self.menu.set_sensitive(true);
         self.sidebar
@@ -359,7 +399,7 @@ impl Pilot {
                 let web = st.web.get_or_insert_with(|| {
                     let web =
                         view::create(self.profiles.clone(), self.dir.clone(), profile.hosts[n]);
-                    self.stack.add_named(&web, Some("console"));
+                    self.add_console(&web);
                     web
                 });
                 self.stack.set_visible_child_name("console");
@@ -512,6 +552,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         ai,
         motion,
         fullscreen,
+        video_fullscreen: Cell::new(false),
     });
     p.motion.bind(&p);
     p.profile_menu();
@@ -602,7 +643,6 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         }
     });
     // Only the native window controls the Pilot overlay.
-    let status = p.status.clone();
     let weak = Rc::downgrade(&p);
     win.connect_fullscreened_notify(move |window| {
         restore.set_visible(false);
@@ -613,11 +653,11 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         }
         let visible = !window.is_fullscreen();
         if let Some(p) = weak.upgrade() {
+            p.update_footer();
             p.sidebar
                 .set_enable_show_gesture(visible && p.menu.is_sensitive());
         }
         header.set_visible(visible);
-        status.set_visible(visible);
     });
     let action = gtk::gio::SimpleAction::new("fullscreen", None);
     win.add_action(&action);
@@ -865,7 +905,7 @@ mod tests {
             dir.clone(),
             "192.0.2.1".parse().unwrap(),
         );
-        stack.add_named(&web, Some("console"));
+        pilot.add_console(&web);
         stack.set_visible_child_name("console");
         win.maximize();
         wait_for(|| win.is_maximized());
@@ -889,6 +929,7 @@ mod tests {
         };
         expand();
         assert!(!win.is_fullscreen() && header.is_visible());
+        assert!(!status.is_visible());
         hover(0.);
         assert!(!restore.is_visible());
         pilot.menu.set_active(true);
@@ -907,6 +948,7 @@ mod tests {
         run("document.exitFullscreen().then(()=>document.title='restored');void 0");
         wait_for(|| web.title().as_deref() == Some("restored"));
         assert!(win.is_fullscreen());
+        assert!(!status.is_visible());
         expand();
         hover(1.);
         assert!(restore.is_visible());
@@ -922,12 +964,14 @@ mod tests {
         assert!(!restore.is_visible());
         hover(0.);
         restore.emit_clicked();
-        wait_for(|| !win.is_fullscreen() && header.is_visible() && status.is_visible());
+        wait_for(|| !win.is_fullscreen() && header.is_visible());
+        assert!(!status.is_visible());
         assert!(!restore.is_visible());
         assert!(run("!!document.fullscreenElement").to_boolean());
         run("document.exitFullscreen().then(()=>document.title='restored');void 0");
         wait_for(|| web.title().as_deref() == Some("restored"));
         assert!(!win.is_fullscreen());
+        assert!(status.is_visible());
         web.load_html(r#"<div id="stream-box"><div id="video-wrapper" style="width:400px;height:200px"><canvas></canvas></div></div>
         <script>window.events=[];window.clicks=0;
         document.getElementById('stream-box').addEventListener('mousemove',e=>{if(!e.isTrusted){events.push(e.clientX);e.preventDefault()}});
@@ -954,7 +998,10 @@ mod tests {
         assert!(!pilot.motion.active());
         assert!(!pilot.motion.menu.has_css_class("motion-on"));
         pilot.motion.menu.popdown();
+        // Keep real desktop pointer movement out of the synthetic motion test.
+        web.set_can_target(false);
         glib::MainContext::default().block_on(motion::exercise(&web));
+        web.set_can_target(true);
         glib::MainContext::default().block_on(access::exercise(&web, &dir));
         win.unmaximize();
         wait_for(|| !win.is_maximized());
