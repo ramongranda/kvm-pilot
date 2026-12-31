@@ -430,7 +430,8 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     let viewer = gtk::Overlay::builder().child(&stack).vexpand(true).build();
     outer.append(&viewer);
     let restore = gtk::Button::builder()
-        .label("Restaurar")
+        .icon_name("view-restore-symbolic")
+        .tooltip_text("Salir de pantalla completa · F11")
         .action_name("win.fullscreen")
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Start)
@@ -438,6 +439,9 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         .visible(false)
         .css_classes(["restore"])
         .build();
+    restore.update_property(&[gtk::accessible::Property::Label(
+        "Salir de pantalla completa",
+    )]);
     viewer.add_overlay(&restore);
 
     // Observe movement before WebKit handles it, without intercepting remote input.
@@ -724,7 +728,12 @@ mod tests {
         let status = home.last_child().unwrap();
         let stack = pilot.stack.clone();
         let viewer = stack.parent().unwrap();
-        let restore = find(&viewer, "Restaurar").unwrap();
+        let restore = viewer.last_child().and_downcast::<gtk::Button>().unwrap();
+        assert_eq!(
+            restore.icon_name().as_deref(),
+            Some("view-restore-symbolic")
+        );
+        assert!(restore.label().is_none());
         let edge = viewer
             .observe_controllers()
             .iter::<glib::Object>()
