@@ -1,6 +1,7 @@
 mod access;
 mod config;
 mod dashboard;
+mod help;
 mod motion;
 mod preferences;
 mod routes;
@@ -466,18 +467,23 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         panel.append(list);
     }
     let scroll = gtk::ScrolledWindow::builder()
+        .vexpand(true)
         .child(&panel)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let drawer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    drawer.append(&scroll);
+    drawer.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let sidebar = adw::OverlaySplitView::builder()
         .collapsed(true)
         .show_sidebar(false)
-        .sidebar(&scroll)
+        .sidebar(&drawer)
         .content(&outer)
         .min_sidebar_width(250.)
         .max_sidebar_width(320.)
         .build();
+    drawer.append(&help::footer(win, &sidebar));
     menu.bind_property("active", &sidebar, "show-sidebar")
         .bidirectional()
         .sync_create()
@@ -808,6 +814,25 @@ mod tests {
         ]);
         pilot.finish(String::new(), false, results.clone());
         assert!(pilot.ai.is_sensitive());
+        let open_info = |label: &str| {
+            pilot.menu.set_active(true);
+            find(&panel, label).unwrap().emit_clicked();
+            assert!(!pilot.sidebar.shows_sidebar());
+            let dialog = gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Window>().ok())
+                .find(|w| w.is_visible() && w.transient_for().as_ref() == Some(win.upcast_ref()))
+                .unwrap();
+            if label == "Acerca de" {
+                assert_eq!(
+                    dialog.downcast_ref::<adw::AboutWindow>().unwrap().version(),
+                    env!("CARGO_PKG_VERSION")
+                );
+            } else {
+                assert_eq!(dialog.title().as_deref(), Some("Ayuda de KVM Pilot"));
+            }
+            dialog
+        };
         if std::env::var_os("PILOT_CAPTURE").is_some() {
             std::fs::create_dir_all("target/design").unwrap();
             let capture = |win: &gtk::Window, name: &str| {
@@ -854,6 +879,9 @@ mod tests {
             pilot.motion.menu.set_visible(false);
             pilot.menu.set_active(true);
             capture(win.upcast_ref(), "drawer-light");
+            let info = open_info("Ayuda");
+            capture(&info, "help");
+            info.close();
             pilot.menu.set_active(false);
             pilot.dashboard.busy(true);
             pilot.status.set_text("Comprobando GL-KVM…");
@@ -874,6 +902,9 @@ mod tests {
             capture(empty.upcast_ref(), "empty");
             empty.close();
             style.set_color_scheme(adw::ColorScheme::ForceDark);
+            let info = open_info("Acerca de");
+            capture(&info, "about");
+            info.close();
             preferences::edit(&pilot, false);
             let edit = gtk::Window::list_toplevels()
                 .into_iter()
@@ -919,6 +950,10 @@ mod tests {
                 .block_on(web.evaluate_javascript_future(js, None, None))
                 .unwrap()
         };
+        for label in ["Ayuda", "Acerca de"] {
+            open_info(label).close();
+            assert_eq!(stack.visible_child().as_ref(), Some(web.upcast_ref()));
+        }
         let expand = || {
             run(
                 "document.getElementById('video').requestFullscreen().then(()=>document.title='expanded',e=>document.title='failed');void 0",

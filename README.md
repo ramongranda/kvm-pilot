@@ -35,6 +35,8 @@ En el primer cambio se crea `~/.config/kvm-pilot/profiles.json` con permisos de 
 
 ## Uso
 
+En la parte inferior del menú lateral, **Ayuda** reúne las instrucciones y los atajos sin conexión. **Acerca de** muestra la versión instalada, el autor y la licencia. Puedes abrir ambas ventanas sin cerrar el visor.
+
 - Selecciona una VPN para intentar iniciar su servicio systemd y comprobar la portada del KVM. La aplicación no instala VPN ni administra cuentas. Las rutas IP dependen del sistema operativo.
 - **Automática** compara en paralelo las rutas disponibles. Prioriza el número de éxitos y después la mediana de hasta tres peticiones HTTPS. Un primer timeout descarta la ruta en esa ronda.
 - El perfil recuerda la última ruta elegida que respondió. **Conectar al iniciar** permite abrirla al arrancar. **Cambiar conexión** permite cambiar de ruta, volver al inicio u olvidar la preferencia.
