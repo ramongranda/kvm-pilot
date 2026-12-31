@@ -1,6 +1,6 @@
 [package]
 name = "kvm-pilot"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 
@@ -12,6 +12,7 @@ toml = "0.9"
 tokio = { version="1", features=["rt","net","time","io-util"] }
 tokio-native-tls = "0.3"
 native-tls = "0.2"
+serde = { version = "1.0.230", features = ["derive"] }
 
 [profile.dev]
 debug = 0

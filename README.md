@@ -23,15 +23,23 @@ ZeroTier = "192.0.2.3"
 
 Si tienes la versión Python se importa hosts.json una vez y se conserva choice.json. No incluyas estos archivos en el repositorio.
 
+## Perfiles
+
+**Perfiles → Nuevo perfil** copia los ajustes actuales. Escribe un nombre distinto y ajusta las direcciones, la conexión preferida, el inicio automático, la apariencia, el modo de ventana y el zoom (50–200 %). **Guardar y activar** vuelve al selector y mide las rutas. Cambiar de perfil cierra la sesión del visor. Todos los perfiles usan la misma lista de nombres de VPN.
+
+**Perfiles → Historial del perfil** permite revisar y restaurar configuraciones anteriores. Se conserva cada combinación distinta, incluida la anterior a una restauración. El historial es local y no incluye contraseñas, cookies, certificados aceptados ni ajustes internos del dispositivo.
+
+En el primer cambio se crea `~/.config/kvm-pilot/profiles.json` con permisos de propietario. A partir de entonces ese archivo prevalece sobre los archivos iniciales. Contiene las IP y su historial. Mantenlo fuera del repositorio.
+
 ## Uso
 
 - Selecciona una VPN para intentar iniciar su servicio systemd y comprobar la portada del KVM. La aplicación no instala VPN ni administra cuentas. Las rutas IP dependen del sistema operativo.
 - **Automática** compara en paralelo las rutas disponibles. Prioriza el número de éxitos y después la mediana de hasta tres peticiones HTTPS. Un primer timeout descarta la ruta en esa ronda.
-- **Recordar mi elección** guarda el modo al encontrar el KVM. **Cambiar conexión** permite cambiar de ruta, volver al inicio u olvidar la preferencia.
+- El perfil recuerda la última ruta elegida que respondió. **Conectar al iniciar** permite abrirla al arrancar. **Cambiar conexión** permite cambiar de ruta, volver al inicio u olvidar la preferencia.
 - La consola se abre dentro de KVM Pilot con WebKitGTK. La cabecera permite minimizar, maximizar y restaurar la ventana. **F11** entra y sale de pantalla completa sin cabecera ni barra de estado. Se conserva la interfaz propia del dispositivo.
 - Si WebKitGTK no admite WebRTC, selecciona el modo H.264 directo por WebSocket en el KVM si tu firmware lo ofrece. El acceso de escritorio usa libav para H.264 por compatibilidad con equipos de doble GPU. Esto puede aumentar el uso de CPU. Ejecuta el binario directamente para usar la selección de GStreamer del sistema.
 - Durante la sesión integrada se mide la portada cada diez segundos. Tras un fallo se intenta recuperar la ruta en la ronda siguiente. En modo automático se vuelven a comparar las rutas. Recuperar la página puede requerir autenticarse otra vez. El monitor no detecta un vídeo congelado si la web responde.
-- **Solo medir** permite consultar tiempos sin iniciar sesión. **IA local** envía solo las series de tiempos y recuentos a Ollama en 127.0.0.1:11434 mediante curl. Es opcional y requiere el modelo qwen2.5:3b. No analiza imágenes ni realiza acciones.
+- El selector mide las rutas al abrirse. El botón de actualización repite la medición sin iniciar sesión. **Diagnóstico IA** envía solo las series de tiempos y recuentos a Ollama en 127.0.0.1:11434 mediante curl. Es opcional y requiere el modelo qwen2.5:3b. No analiza imágenes ni realiza acciones.
 
 ## Seguridad
 

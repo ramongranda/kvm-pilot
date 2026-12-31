@@ -1,0 +1,20 @@
+window.pilot { background: @window_bg_color; }
+.pilot headerbar { background: transparent; box-shadow: none; }
+.pilot .device { font-weight: 800; font-size: 1.65em; }
+.pilot .muted { color: alpha(@window_fg_color,0.78); }
+.pilot .connect { background: #35dfbf; color: #042f30; font-weight: 750; padding: 11px 16px; border-radius: 12px; }
+.pilot .connect:hover { background: #58eacf; }
+.pilot .connect:active { background: #25bfab; }
+.pilot .connect:disabled { opacity: 0.65; }
+.pilot .routes { border-radius: 16px; background: @card_bg_color; box-shadow: 0 1px 3px alpha(black,0.12); }
+.pilot .route { border-radius: 10px; padding: 10px 12px; min-height: 40px; }
+.pilot .route-name { font-size: 1.08em; font-weight: 700; }
+.pilot .metric { font-feature-settings: "tnum"; font-weight: 650; }
+.pilot .detail { font-size: 0.92em; }
+.pilot .badge { border-radius: 11px; font-size: 1.05em; font-weight: 800; min-width: 38px; min-height: 38px; background: alpha(@window_fg_color,0.09); }
+.pilot .bird { color: #173c87; background: #c1dcff; }
+.pilot .scale { color: #4a2d89; background: #e2d5ff; }
+.pilot .zero { color: #673700; background: #ffdfa3; }
+.pilot .best { color: #006353; background: #bcf6e5; border-radius: 20px; padding: 3px 9px; font-size: 0.88em; font-weight: 700; }
+.pilot .foot { padding: 10px 14px; background: alpha(@window_fg_color,0.045); font-size: 0.94em; }
+.pilot button:focus-visible, .pilot checkbutton:focus-visible { outline: 2px solid @accent_color; outline-offset: -2px; }

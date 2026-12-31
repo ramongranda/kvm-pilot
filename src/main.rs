@@ -1,20 +1,22 @@
 mod config;
+mod dashboard;
+mod preferences;
 mod routes;
 mod view;
 
 use adw::{glib, gtk, prelude::*};
-use routes::{AUTO, Hosts, Results, best, scan, summary};
+use routes::{AUTO, Results, best, scan, summary};
 use std::{cell::RefCell, path::PathBuf, process::Command, rc::Rc};
 use webkit6::prelude::*;
 
 fn main() {
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".config/kvm-pilot");
     if std::env::args().nth(1).as_deref() == Some("--check") {
-        let h = config::load(&dir).unwrap_or_else(|e| {
+        let h = config::Profiles::read(&dir).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(2)
         });
-        let r = scan(h, 3);
+        let r = scan(h.active().hosts.clone(), 3);
         println!("{}", summary(&r));
         std::process::exit(if best(&r).is_some() { 0 } else { 1 });
     }
@@ -30,15 +32,26 @@ fn main() {
         let win = gtk::ApplicationWindow::builder()
             .application(app)
             .title("KVM Pilot")
-            .default_width(620)
-            .default_height(400)
+            .default_width(640)
+            .default_height(560)
             .build();
         if std::env::var_os("KVM_PILOT_TIMING").is_some() {
             win.connect_map(move |_| eprintln!("map {:?}", start.elapsed()));
         }
-        match config::load(&dir) {
-            Ok(h) => setup(&win, dir.clone(), h),
-            Err(e) => win.set_child(Some(&gtk::Label::new(Some(&e)))),
+        match config::Profiles::read(&dir) {
+            Ok(h) => {
+                let pilot = setup(&win, dir.clone(), h);
+                let profile = pilot.profile();
+                pilot.measure(
+                    if profile.start {
+                        profile.mode
+                    } else {
+                        String::new()
+                    },
+                    false,
+                );
+            }
+            Err(e) => dashboard::missing(&win, &e),
         }
         win.present();
     });
@@ -94,20 +107,115 @@ struct State {
     web: Option<webkit6::WebView>,
 }
 struct Pilot {
-    hosts: Hosts,
+    profiles: RefCell<config::Profiles>,
+    profile_menu: gtk::MenuButton,
+    profile_list: gtk::Box,
     dir: PathBuf,
     state: RefCell<State>,
     win: glib::WeakRef<gtk::ApplicationWindow>,
     stack: gtk::Stack,
     keep: gtk::CheckButton,
     status: gtk::Label,
-    controls: gtk::Box,
+    dashboard: dashboard::Dashboard,
     menu: gtk::MenuButton,
     ai: gtk::Button,
     fullscreen: gtk::Button,
 }
 
 impl Pilot {
+    fn profile(&self) -> config::Profile {
+        self.profiles.borrow().active().clone()
+    }
+    fn profile_menu(self: &Rc<Self>) {
+        while let Some(w) = self.profile_list.first_child() {
+            self.profile_list.remove(&w);
+        }
+        let book = self.profiles.borrow();
+        for (i, item) in book.items.iter().enumerate() {
+            let b = gtk::Button::with_label(&item.name);
+            b.add_css_class("flat");
+            if i == book.selected {
+                b.add_css_class("accent");
+            }
+            self.profile_list.append(&b);
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    p.profile_menu.popdown();
+                    let result = p.profiles.borrow_mut().switch(&p.dir, i);
+                    match result {
+                        Ok(()) => p.apply_profile(),
+                        Err(e) => p.status.set_text(&e),
+                    }
+                }
+            });
+        }
+        self.profile_list
+            .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (label, new) in [("Editar perfil…", false), ("Nuevo perfil…", true)] {
+            let b = gtk::Button::with_label(label);
+            b.add_css_class("flat");
+            self.profile_list.append(&b);
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    p.profile_menu.popdown();
+                    preferences::edit(&p, new);
+                }
+            });
+        }
+        let history = gtk::Button::with_label("Historial del perfil…");
+        history.add_css_class("flat");
+        self.profile_list.append(&history);
+        let weak = Rc::downgrade(self);
+        history.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.profile_menu.popdown();
+                preferences::history(&p)
+            }
+        });
+    }
+    fn home(&self) {
+        let mut st = self.state.borrow_mut();
+        if let Some(web) = st.web.take() {
+            self.stack.remove(&web)
+        }
+        st.epoch += 1;
+        st.busy = false;
+        st.mode.clear();
+        st.current.clear();
+        st.failures = 0;
+        self.stack.set_visible_child_name("home");
+        self.fullscreen.set_visible(false);
+        if let Some(w) = self.win.upgrade() {
+            w.unfullscreen();
+            w.unmaximize();
+        }
+    }
+    fn apply_profile(self: &Rc<Self>) {
+        self.home();
+        let profile = self.profile();
+        self.keep.set_active(profile.start);
+        self.dashboard.update(&profile);
+        self.dashboard.results(&Results::new());
+        preferences::theme(profile.theme);
+        self.profile_menu();
+        self.measure(String::new(), false);
+    }
+    fn remember(&self, mode: Option<&str>) -> Result<(), String> {
+        let mut profile = self.profile();
+        let enabled = self.keep.is_active();
+        if let Some(mode) = mode {
+            profile.mode = mode.into()
+        }
+        profile.start = enabled;
+        self.profiles
+            .borrow_mut()
+            .store(&self.dir, profile.clone(), false)?;
+        self.dashboard.update(&profile);
+        Ok(())
+    }
+
     fn measure(self: &Rc<Self>, mode: String, watch: bool) {
         let mut st = self.state.borrow_mut();
         if watch && st.busy {
@@ -116,16 +224,17 @@ impl Pilot {
         st.busy = true;
         st.epoch += 1;
         let epoch = st.epoch;
-        let mut h = self.hosts.clone();
+        let mut h = self.profile().hosts;
         if watch && st.failures < 1 {
             h.retain(|n, _| n == &st.current)
-        } else if self.hosts.contains_key(&mode) {
+        } else if h.contains_key(&mode) {
             h.retain(|n, _| n == &mode)
         }
         drop(st);
         if !watch {
-            self.controls.set_sensitive(false);
+            self.dashboard.busy(true);
             self.menu.set_sensitive(false);
+            self.profile_menu.set_sensitive(false);
             self.status.set_text("Comprobando GL-KVM…");
         }
         let this = self.clone();
@@ -146,23 +255,40 @@ impl Pilot {
     }
     fn finish(&self, mode: String, watch: bool, result: Results) {
         self.menu.set_sensitive(true);
-        self.controls.set_sensitive(true);
+        self.profile_menu.set_sensitive(true);
+        self.dashboard.busy(false);
         let mut st = self.state.borrow_mut();
         st.busy = false;
         let mut text = summary(&result);
         if !watch {
+            self.dashboard.results(&result);
+            if mode.is_empty() {
+                text = match best(&result) {
+                    Some(n) => format!(
+                        "{} de {} rutas disponibles  ·  Recomendada: {n}",
+                        result.values().filter(|v| !v.is_empty()).count(),
+                        self.profile().hosts.len()
+                    ),
+                    None => "El KVM no responde. Revisa las VPN y vuelve a medir.".into(),
+                };
+            } else if best(&result).is_none() {
+                text = "No se pudo conectar. Comprueba la VPN o elige otra ruta.".into();
+            }
             st.last = result.clone();
             self.ai.set_sensitive(true);
         }
         if let Some(n) = best(&result) {
             if !mode.is_empty() && (!watch || st.failures > 0) {
-                text = format!("Ruta · {n}\n{text}");
+                text = format!(
+                    "{n}  ·  {:.1} ms  ·  F11 Pantalla completa",
+                    routes::median(&result[n]) as f64 / 1000.
+                );
                 st.mode = mode.clone();
                 st.current = n.into();
-                if !watch && self.keep.is_active() && config::save(&self.dir, Some(&mode)).is_err()
-                {
+                if !watch && self.remember(Some(&mode)).is_err() {
                     text.push_str(" · No se pudo guardar")
                 }
+                let profile = self.profile();
                 let web = st.web.get_or_insert_with(|| {
                     let web = view::create();
                     self.stack.add_named(&web, Some("console"));
@@ -170,10 +296,18 @@ impl Pilot {
                 });
                 self.stack.set_visible_child_name("console");
                 if !watch && let Some(win) = self.win.upgrade() {
-                    win.maximize();
+                    match profile.window {
+                        2 => win.fullscreen(),
+                        1 => win.maximize(),
+                        _ => {
+                            win.unfullscreen();
+                            win.unmaximize();
+                        }
+                    }
+                    web.set_zoom_level(profile.zoom as f64 / 100.);
                 }
                 self.fullscreen.set_visible(true);
-                web.load_uri(&format!("https://{}/", self.hosts[n]));
+                web.load_uri(&format!("https://{}/", profile.hosts[n]));
                 web.grab_focus();
             }
             st.failures = 0;
@@ -188,13 +322,32 @@ impl Pilot {
         self.measure(name, false);
     }
 }
-fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
-    let saved = config::recall(&dir, &hosts);
+fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles) -> Rc<Pilot> {
+    dashboard::style(win);
+    let profile = profiles.active().clone();
+    preferences::theme(profile.theme);
+    let hosts = &profile.hosts;
+    let saved = profile.start.then(|| profile.mode.clone());
     let header = gtk::HeaderBar::new();
     header.set_decoration_layout(Some(":minimize,maximize,close"));
     win.set_titlebar(Some(&header));
-    let menu = gtk::MenuButton::builder().label("Cambiar conexión").build();
+    let menu = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text("Cambiar conexión")
+        .build();
+    menu.update_property(&[gtk::accessible::Property::Label("Cambiar conexión")]);
     header.pack_start(&menu);
+    let profile_menu = gtk::MenuButton::builder().label("Perfiles").build();
+    let profile_list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let profile_scroll = gtk::ScrolledWindow::builder()
+        .child(&profile_list)
+        .min_content_width(196)
+        .max_content_height(360)
+        .propagate_natural_height(true)
+        .build();
+    let profile_popover = gtk::Popover::builder().child(&profile_scroll).build();
+    profile_menu.set_popover(Some(&profile_popover));
+    header.pack_start(&profile_menu);
     let pop = gtk::Popover::new();
     menu.set_popover(Some(&pop));
     let options = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -203,52 +356,45 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
     win.set_child(Some(&outer));
     let stack = gtk::Stack::builder().vexpand(true).build();
     outer.append(&stack);
-    let controls = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(10)
-        .valign(gtk::Align::Center)
-        .halign(gtk::Align::Center)
-        .width_request(380)
-        .build();
-    stack.add_named(&controls, Some("home"));
-    let title = gtk::Label::new(Some("¿Por qué VPN quieres conectarte?"));
-    title.add_css_class("title-2");
-    controls.append(&title);
-    let keep = gtk::CheckButton::with_label("Recordar mi elección y conectar al iniciar");
+    let keep = gtk::CheckButton::with_label("Conectar al iniciar");
+    keep.set_tooltip_text(Some("Conectar al iniciar con el último modo elegido"));
     keep.set_active(saved.is_some());
     let status = gtk::Label::builder()
         .label("Selecciona una ruta o compara las disponibles")
         .wrap(true)
-        .margin_top(8)
-        .margin_bottom(8)
+        .css_classes(["foot"])
+        .max_width_chars(65)
         .build();
     outer.append(&status);
     let fullscreen = gtk::Button::from_icon_name("view-fullscreen-symbolic");
     fullscreen.set_visible(false);
     fullscreen.set_tooltip_text(Some("Pantalla completa · F11 para salir"));
     header.pack_end(&fullscreen);
-    let ai = gtk::Button::with_label("IA local");
+    let ai = gtk::Button::with_label("Diagnóstico IA");
+    let dashboard = dashboard::Dashboard::new(hosts, &keep, &ai, &stack);
     ai.set_sensitive(false);
     let p = Rc::new(Pilot {
-        hosts,
+        profiles: RefCell::new(profiles),
+        profile_menu,
+        profile_list,
         dir,
         state: Default::default(),
         win: win.downgrade(),
         stack,
         keep,
         status,
-        controls,
+        dashboard,
         menu,
         ai,
         fullscreen,
     });
-    for name in std::iter::once(AUTO).chain(p.hosts.keys().map(String::as_str)) {
-        for parent in [&p.controls, &options] {
-            let b = gtk::Button::with_label(name);
-            parent.append(&b);
-            if name == AUTO {
-                b.add_css_class("suggested-action")
-            }
+    p.profile_menu();
+    p.dashboard.update(&profile);
+    for name in std::iter::once(AUTO).chain(hosts.keys().map(String::as_str)) {
+        let item = gtk::Button::with_label(name);
+        item.add_css_class("flat");
+        options.append(&item);
+        for b in [p.dashboard.button(name), item] {
             let weak = Rc::downgrade(&p);
             let n = name.to_owned();
             b.connect_clicked(move |_| {
@@ -258,13 +404,8 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
             });
         }
     }
-    p.controls.append(&p.keep);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.set_homogeneous(true);
-    let check = gtk::Button::with_label("Solo medir");
-    row.append(&check);
-    row.append(&p.ai);
-    p.controls.append(&row);
+    options.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let check = &p.dashboard.check;
     let weak = Rc::downgrade(&p);
     check.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
@@ -274,10 +415,11 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
     let weak = Rc::downgrade(&p);
     p.keep.connect_toggled(move |k| {
         if let Some(p) = weak.upgrade()
-            && !k.is_active()
-            && config::save(&p.dir, None).is_err()
+            && k.is_active() != p.profile().start
+            && p.remember(None).is_err()
         {
-            p.status.set_text("No se pudo borrar la elección")
+            k.set_active(p.profile().start);
+            p.status.set_text("No se pudo guardar la preferencia")
         }
     });
     for (label, forget) in [("Volver al inicio", false), ("Olvidar elección", true)] {
@@ -290,17 +432,11 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
                 if forget {
                     p.keep.set_active(false)
                 }
-                let mut st = p.state.borrow_mut();
-                if let Some(web) = st.web.take() {
-                    p.stack.remove(&web)
+                p.home();
+                if forget && let Err(e) = p.remember(Some(AUTO)) {
+                    p.status.set_text(&e);
+                    return;
                 }
-                st.epoch += 1;
-                st.busy = false;
-                st.mode.clear();
-                st.current.clear();
-                st.failures = 0;
-                p.stack.set_visible_child_name("home");
-                p.fullscreen.set_visible(false);
                 p.status.set_text("Selecciona una ruta");
             }
         });
@@ -309,8 +445,9 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
     p.ai.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
             let r = p.state.borrow().last.clone();
-            p.controls.set_sensitive(false);
+            p.dashboard.busy(true);
             p.menu.set_sensitive(false);
+            p.profile_menu.set_sensitive(false);
             p.status.set_text("Consultando Ollama…");
             glib::spawn_future_local(async move {
                 let names = r.keys().cloned().collect::<Vec<_>>().join(" · ");
@@ -318,8 +455,9 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
                     .await
                     .unwrap_or_default();
                 p.status.set_text(&format!("{names}\n{answer}"));
-                p.controls.set_sensitive(true);
+                p.dashboard.busy(false);
                 p.menu.set_sensitive(true);
+                p.profile_menu.set_sensitive(true);
             });
         }
     });
@@ -359,9 +497,8 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
         glib::Propagation::Proceed
     });
     win.add_controller(keys);
-    if let Some(n) = saved {
-        p.choose(n)
-    }
+
+    let controller = p.clone();
     glib::timeout_add_seconds_local(10, move || {
         if p.win.upgrade().is_none() {
             return glib::ControlFlow::Break;
@@ -372,6 +509,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
         }
         glib::ControlFlow::Continue
     });
+    controller
 }
 
 #[cfg(test)]
@@ -388,8 +526,14 @@ mod tests {
         let win = gtk::ApplicationWindow::builder().application(&app).build();
         let dir = std::env::temp_dir().join(format!("kvm-selector-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        let hosts = Hosts::from([("Test".to_owned(), "192.0.2.1".parse().unwrap())]);
-        setup(&win, dir.clone(), hosts);
+        let hosts = routes::Hosts::from([
+            ("NetBird".to_owned(), "192.0.2.1".parse().unwrap()),
+            ("Tailscale".to_owned(), "192.0.2.2".parse().unwrap()),
+            ("ZeroTier".to_owned(), "192.0.2.3".parse().unwrap()),
+        ]);
+        win.set_title(Some("KVM Pilot"));
+        win.set_default_size(640, 560);
+        let pilot = setup(&win, dir.clone(), config::Profiles::from_hosts(&dir, hosts));
         win.present();
         let header = win.titlebar().unwrap();
         fn find(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
@@ -408,8 +552,8 @@ mod tests {
             None
         }
         let home = win.child().unwrap();
-        assert!(find(&home, AUTO).is_some());
-        assert!(find(&home, "Test").is_some());
+        assert!(find(&home, "Conexión automática").is_some());
+        assert!(find(&header, "NetBird").is_some());
         find(&header, "Olvidar elección").unwrap().emit_clicked();
         let bar = header.downcast_ref::<gtk::HeaderBar>().unwrap();
         assert_eq!(
@@ -431,6 +575,89 @@ mod tests {
             .unwrap()
             .downcast::<gtk::Stack>()
             .unwrap();
+        let mut results = Results::from([
+            ("NetBird".into(), vec![20000, 21000, 23000]),
+            ("Tailscale".into(), vec![21000, 24800, 25000]),
+            ("ZeroTier".into(), vec![21000, 23100, 25000]),
+        ]);
+        pilot.finish(String::new(), false, results.clone());
+        assert!(pilot.ai.is_sensitive());
+        if std::env::var_os("PILOT_CAPTURE").is_some() {
+            std::fs::create_dir_all("target/design").unwrap();
+            let capture = |win: &gtk::Window, name: &str| {
+                let ctx = glib::MainContext::default();
+                let start = std::time::Instant::now();
+                while start.elapsed().as_millis() < 420 {
+                    while ctx.iteration(false) {}
+                    std::thread::sleep(std::time::Duration::from_millis(4));
+                }
+                let paint = gtk::WidgetPaintable::new(Some(win));
+                let snap = gtk::Snapshot::new();
+                paint.snapshot(&snap, win.width() as f64, win.height() as f64);
+                let node = snap.to_node().unwrap();
+                win.renderer()
+                    .unwrap()
+                    .render_texture(&node, None)
+                    .save_to_png(format!("target/design/{name}.png"))
+                    .unwrap();
+                println!("{name}: {}x{}", win.width(), win.height());
+            };
+            let style = adw::StyleManager::default();
+            style.set_color_scheme(adw::ColorScheme::ForceDark);
+            win.set_focus_visible(true);
+            assert!(pilot.dashboard.auto.grab_focus());
+            assert!(pilot.dashboard.auto.is_focus());
+            capture(win.upcast_ref(), "dark");
+            win.set_default_size(450, 520);
+            style.set_color_scheme(adw::ColorScheme::ForceLight);
+            results.insert("ZeroTier".into(), vec![]);
+            pilot.finish(String::new(), false, results.clone());
+            capture(win.upcast_ref(), "light");
+            pilot.dashboard.busy(true);
+            pilot.status.set_text("Comprobando GL-KVM…");
+            capture(win.upcast_ref(), "loading");
+            for v in results.values_mut() {
+                v.clear()
+            }
+            pilot.finish(String::new(), false, results);
+            capture(win.upcast_ref(), "offline");
+            let empty = gtk::ApplicationWindow::builder()
+                .application(&app)
+                .title("KVM Pilot")
+                .default_width(450)
+                .default_height(520)
+                .build();
+            dashboard::missing(&empty, "Sin rutas válidas");
+            empty.present();
+            capture(empty.upcast_ref(), "empty");
+            empty.close();
+            style.set_color_scheme(adw::ColorScheme::ForceDark);
+            preferences::edit(&pilot, false);
+            let edit = gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Window>().ok())
+                .find(|w| w.title().as_deref() == Some("Editar perfil"))
+                .unwrap();
+            capture(&edit, "editor");
+            edit.close();
+        }
+        pilot.keep.set_active(true);
+        assert!(config::Profiles::read(&dir).unwrap().active().start);
+        let mut alt = pilot.profile();
+        alt.name = "Oficina".into();
+        alt.mode = "NetBird".into();
+        alt.start = false;
+        alt.zoom = 130;
+        pilot.profiles.borrow_mut().store(&dir, alt, true).unwrap();
+        pilot.profile_menu();
+        assert!(find(&header, "Oficina").is_some());
+        assert_eq!(pilot.profile().zoom, 130);
+        pilot.profiles.borrow_mut().switch(&dir, 0).unwrap();
+        let start = pilot.profile().start;
+        pilot.keep.set_active(start);
+        wait_for(|| !pilot.state.borrow().busy);
+        assert!(pilot.keep.is_active());
+        assert!(pilot.profile().start);
         let web = view::create();
         stack.add_named(&web, Some("console"));
         stack.set_visible_child_name("console");
@@ -450,6 +677,6 @@ mod tests {
         win.unmaximize();
         wait_for(|| !win.is_maximized());
         win.close();
-        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
