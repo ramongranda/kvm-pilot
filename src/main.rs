@@ -100,11 +100,9 @@ struct Pilot {
     win: glib::WeakRef<gtk::ApplicationWindow>,
     stack: gtk::Stack,
     keep: gtk::CheckButton,
-    external: gtk::CheckButton,
     status: gtk::Label,
     controls: gtk::Box,
     menu: gtk::MenuButton,
-    browser: gtk::Button,
     ai: gtk::Button,
     fullscreen: gtk::Button,
 }
@@ -165,22 +163,15 @@ impl Pilot {
                 {
                     text.push_str(" · No se pudo guardar")
                 }
-                if self.external.is_active() && view::external(self.hosts[n]) {
-                    st.mode.clear();
-                    st.failures = 0;
-                    self.status.set_text(&format!("Chromium · {n}\n{text}"));
-                    return;
-                }
                 let web = st.web.get_or_insert_with(|| {
                     let web = view::create();
                     self.stack.add_named(&web, Some("console"));
                     web
                 });
                 self.stack.set_visible_child_name("console");
-                if let Some(win) = self.win.upgrade() {
+                if !watch && let Some(win) = self.win.upgrade() {
                     win.maximize();
                 }
-                self.browser.set_visible(true);
                 self.fullscreen.set_visible(true);
                 web.load_uri(&format!("https://{}/", self.hosts[n]));
                 web.grab_focus();
@@ -200,6 +191,7 @@ impl Pilot {
 fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
     let saved = config::recall(&dir, &hosts);
     let header = gtk::HeaderBar::new();
+    header.set_decoration_layout(Some(":minimize,maximize,close"));
     win.set_titlebar(Some(&header));
     let menu = gtk::MenuButton::builder().label("Cambiar conexión").build();
     header.pack_start(&menu);
@@ -224,19 +216,6 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
     controls.append(&title);
     let keep = gtk::CheckButton::with_label("Recordar mi elección y conectar al iniciar");
     keep.set_active(saved.is_some());
-    let external = gtk::CheckButton::with_label("Usar Chromium para el vídeo y el control remoto");
-    let pref = dir.join("chromium");
-    external.set_active(pref.exists());
-    external.connect_toggled(move |check| {
-        let result = if check.is_active() {
-            std::fs::write(&pref, b"")
-        } else {
-            std::fs::remove_file(&pref)
-        };
-        if let Err(e) = result {
-            eprintln!("Preferencia de navegador: {e}");
-        }
-    });
     let status = gtk::Label::builder()
         .label("Selecciona una ruta o compara las disponibles")
         .wrap(true)
@@ -244,9 +223,6 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
         .margin_bottom(8)
         .build();
     outer.append(&status);
-    let browser = gtk::Button::with_label("Chromium");
-    browser.set_visible(false);
-    header.pack_end(&browser);
     let fullscreen = gtk::Button::from_icon_name("view-fullscreen-symbolic");
     fullscreen.set_visible(false);
     fullscreen.set_tooltip_text(Some("Pantalla completa · F11 para salir"));
@@ -260,11 +236,9 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
         win: win.downgrade(),
         stack,
         keep,
-        external,
         status,
         controls,
         menu,
-        browser,
         ai,
         fullscreen,
     });
@@ -285,7 +259,6 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
         }
     }
     p.controls.append(&p.keep);
-    p.controls.append(&p.external);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.set_homogeneous(true);
     let check = gtk::Button::with_label("Solo medir");
@@ -328,20 +301,10 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
                 st.failures = 0;
                 p.stack.set_visible_child_name("home");
                 p.fullscreen.set_visible(false);
-                p.browser.set_visible(false);
                 p.status.set_text("Selecciona una ruta");
             }
         });
     }
-    let weak = Rc::downgrade(&p);
-    p.browser.connect_clicked(move |_| {
-        if let Some(p) = weak.upgrade()
-            && let Some(ip) = p.hosts.get(&p.state.borrow().current)
-            && !view::external(*ip)
-        {
-            p.status.set_text("Instala Chromium o Google Chrome")
-        }
-    });
     let weak = Rc::downgrade(&p);
     p.ai.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
@@ -360,6 +323,13 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
             });
         }
     });
+    // Follow the compositor, including fullscreen changes requested by WebKit.
+    let status = p.status.clone();
+    win.connect_fullscreened_notify(move |window| {
+        let visible = !window.is_fullscreen();
+        header.set_visible(visible);
+        status.set_visible(visible);
+    });
     let action = gtk::gio::SimpleAction::new("fullscreen", None);
     win.add_action(&action);
     let weak = Rc::downgrade(&p);
@@ -369,18 +339,26 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, hosts: Hosts) {
         {
             if w.is_fullscreen() {
                 w.unfullscreen();
-                p.status.set_visible(true)
-            } else if let Some(web) = &p.state.borrow().web {
+            } else if p.stack.visible_child_name().as_deref() == Some("console") {
                 w.fullscreen();
-                p.status.set_visible(false);
-                web.grab_focus();
+                if let Some(child) = p.stack.visible_child() {
+                    child.grab_focus();
+                }
             }
         }
     });
     p.fullscreen.set_action_name(Some("win.fullscreen"));
-    win.application()
-        .unwrap()
-        .set_accels_for_action("win.fullscreen", &["F11"]);
+    // Reserve F11 locally even when the KVM web page captures keyboard input.
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::F11 {
+            action.activate(None);
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    win.add_controller(keys);
     if let Some(n) = saved {
         p.choose(n)
     }
@@ -433,6 +411,44 @@ mod tests {
         assert!(find(&home, AUTO).is_some());
         assert!(find(&home, "Test").is_some());
         find(&header, "Olvidar elección").unwrap().emit_clicked();
+        let bar = header.downcast_ref::<gtk::HeaderBar>().unwrap();
+        assert_eq!(
+            bar.decoration_layout().as_deref(),
+            Some(":minimize,maximize,close")
+        );
+        fn wait_for(condition: impl Fn() -> bool) {
+            let start = std::time::Instant::now();
+            let context = glib::MainContext::default();
+            while !condition() && start.elapsed().as_secs() < 4 {
+                context.iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(condition());
+        }
+        let status = home.last_child().unwrap();
+        let stack = home
+            .first_child()
+            .unwrap()
+            .downcast::<gtk::Stack>()
+            .unwrap();
+        let web = view::create();
+        stack.add_named(&web, Some("console"));
+        stack.set_visible_child_name("console");
+        win.maximize();
+        wait_for(|| win.is_maximized());
+        gtk::prelude::WidgetExt::activate_action(&win, "win.fullscreen", None).unwrap();
+        wait_for(|| {
+            win.is_fullscreen()
+                && !header.is_visible()
+                && !status.is_visible()
+                && web.height() == win.height()
+                && web.width() == win.width()
+                && web.width() > 0
+        });
+        gtk::prelude::WidgetExt::activate_action(&win, "win.fullscreen", None).unwrap();
+        wait_for(|| !win.is_fullscreen() && header.is_visible() && status.is_visible());
+        win.unmaximize();
+        wait_for(|| !win.is_maximized());
         win.close();
         std::fs::remove_dir(dir).unwrap();
     }

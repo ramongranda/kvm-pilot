@@ -1,15 +1,6 @@
 use adw::{glib, gtk, prelude::*};
-use std::{net::Ipv4Addr, process::Command};
+use std::net::Ipv4Addr;
 use webkit6::{WebView, prelude::*};
-
-pub fn external(ip: Ipv4Addr) -> bool {
-    ["chromium", "google-chrome"].iter().any(|b| {
-        Command::new(b)
-            .arg(format!("--app=https://{ip}/"))
-            .spawn()
-            .is_ok()
-    })
-}
 
 pub fn create() -> WebView {
     let web = WebView::builder()

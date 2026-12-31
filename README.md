@@ -7,7 +7,7 @@ Cliente independiente de escritorio para GL.iNet KVM en Ubuntu. Rust, GTK 4, lib
 Con Rust estable (probado con 1.91.1) y Cargo disponibles, ejecuta desde el repositorio:
 
 ```sh
-sudo apt install build-essential pkg-config libssl-dev libadwaita-1-dev libwebkitgtk-6.0-dev gstreamer1.0-plugins-bad gstreamer1.0-nice
+sudo apt install build-essential pkg-config libssl-dev libadwaita-1-dev libwebkitgtk-6.0-dev gstreamer1.0-plugins-bad gstreamer1.0-nice gstreamer1.0-libav
 ./install.sh
 ```
 
@@ -28,9 +28,9 @@ Si tienes la versión Python se importa hosts.json una vez y se conserva choice.
 - Selecciona una VPN para intentar iniciar su servicio systemd y comprobar la portada del KVM. La aplicación no instala VPN ni administra cuentas. Las rutas IP dependen del sistema operativo.
 - **Automática** compara en paralelo las rutas disponibles. Prioriza el número de éxitos y después la mediana de hasta tres peticiones HTTPS. Un primer timeout descarta la ruta en esa ronda.
 - **Recordar mi elección** guarda el modo al encontrar el KVM. **Cambiar conexión** permite cambiar de ruta, volver al inicio u olvidar la preferencia.
-- **Usar Chromium** guarda la preferencia del visor por separado en ~/.config/kvm-pilot/chromium. Actívala si WebKit no expone WebRTC. El navegador externo gestiona su propia sesión y las ventanas abiertas anteriormente no se cierran.
-- **F11** alterna la pantalla completa. El botón **Chromium** abre una ventana externa si la versión local de WebKitGTK no admite el vídeo, WebRTC o los controles necesarios. Se requiere Chromium o Google Chrome para esta opción.
-- Durante la sesión integrada se mide la portada cada diez segundos. Tras un fallo se intenta recuperar la ruta en la ronda siguiente. En modo automático se vuelven a comparar las rutas. Recuperar la página puede requerir autenticarse otra vez. El monitor no detecta un vídeo congelado si la web responde y no controla las ventanas externas.
+- La consola se abre dentro de KVM Pilot con WebKitGTK. La cabecera permite minimizar, maximizar y restaurar la ventana. **F11** entra y sale de pantalla completa sin cabecera ni barra de estado. Se conserva la interfaz propia del dispositivo.
+- Si WebKitGTK no admite WebRTC, selecciona el modo H.264 directo por WebSocket en el KVM si tu firmware lo ofrece. El acceso de escritorio usa libav para H.264 por compatibilidad con equipos de doble GPU. Esto puede aumentar el uso de CPU. Ejecuta el binario directamente para usar la selección de GStreamer del sistema.
+- Durante la sesión integrada se mide la portada cada diez segundos. Tras un fallo se intenta recuperar la ruta en la ronda siguiente. En modo automático se vuelven a comparar las rutas. Recuperar la página puede requerir autenticarse otra vez. El monitor no detecta un vídeo congelado si la web responde.
 - **Solo medir** permite consultar tiempos sin iniciar sesión. **IA local** envía solo las series de tiempos y recuentos a Ollama en 127.0.0.1:11434 mediante curl. Es opcional y requiere el modelo qwen2.5:3b. No analiza imágenes ni realiza acciones.
 
 ## Seguridad
