@@ -56,13 +56,25 @@ El control envía solo eventos de movimiento al área de vídeo de la consola we
 
 ## Seguridad
 
-Las sondas leen hasta 8 KiB de la portada sin cookies ni credenciales y sin validar el certificado. El título GLKVM permite detectar el servicio pero no demuestra su identidad. El visor usa una sesión efímera independiente y acepta automáticamente los certificados válidos. Si hay un error TLS, contrasta la huella SHA-256 con una referencia de confianza antes de continuar.
+Las sondas leen hasta 8 KiB de la portada sin cookies ni credenciales y sin validar el certificado. El título GLKVM permite detectar el servicio pero no demuestra su identidad. Por defecto el visor usa una sesión efímera independiente y acepta automáticamente los certificados válidos. Si hay un error TLS, contrasta la huella SHA-256 con una referencia de confianza antes de continuar.
 
 - **Solo esta sesión** permite entrar una vez sin guardar la excepción en disco.
 - **Aceptar y recordar** guarda la huella y los errores autorizados en profiles.json para esa IP y ese perfil. El visor vuelve a preguntar si cambia el certificado con errores o aparece un fallo adicional. No se guardan excepciones para certificados revocados, algoritmos inseguros o errores genéricos.
 - **Perfiles → Certificados → Olvidar certificados** borra las excepciones del perfil activo y cierra su visor. El historial de preferencias no restaura la confianza eliminada.
 
 Cada IP se confirma de forma independiente, aunque varias rutas lleven al mismo equipo. Recordar una excepción no renueva el certificado del dispositivo ni guarda la contraseña.
+
+## Acceso rápido en Ubuntu
+
+1. Conecta a una ruta y abre **Perfiles → Acceso rápido** desde el visor. Si el KVM usa un certificado propio, comprueba su huella y selecciona **Aceptar y recordar** antes de configurar el acceso.
+2. Elige una o ambas opciones. Vienen desactivadas y se guardan por perfil e IP. **Guardar y reconectar** vuelve a conectar con el modo elegido. En modo automático podría seleccionarse otra IP.
+3. Completa el inicio de sesión. Si el KVM pide un segundo factor, introduce el código de Microsoft Authenticator o del autenticador vinculado. La app no guarda la semilla ni genera códigos.
+
+**Autorrellenar desde el llavero de GNOME** guarda la contraseña que escribas en el diálogo mediante Secret Service. Requiere un llavero desbloqueado. El visor comprueba la IP HTTPS y la huella guardada, y solo rellena un campo de contraseña reconocido y vacío. No envía el formulario. Si no reconoce la página, inicia sesión manualmente.
+
+**Recordar sesión** conserva cookies persistentes y datos de WebKit en una carpeta privada bajo `~/.config/kvm-pilot/sessions/`. Estos datos pueden dar acceso al dispositivo y quedan en disco fuera del llavero. Actívalo solo en un equipo de confianza. El KVM puede caducar la sesión o emitir cookies que no sobreviven al cierre. Salir al inicio de Pilot no cierra la sesión en el dispositivo.
+
+**Olvidar acceso** elimina la contraseña del llavero y los datos locales de la dirección seleccionada. Para revocar la sesión en el servidor, cierra sesión en el propio KVM. Si cambia un certificado con errores y tenías una sesión persistente, olvida el acceso antes de verificar la nueva huella. Las preferencias de acceso se mantienen fuera del historial de perfiles.
 
 ## Verificación
 

@@ -67,6 +67,8 @@ pub struct Certificate {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Profiles {
+    #[serde(default)]
+    access: BTreeMap<usize, BTreeMap<Ipv4Addr, crate::access::Access>>,
     pub selected: usize,
     // Outside preference history so restoring an old profile never restores trust.
     #[serde(default)]
@@ -80,6 +82,7 @@ impl Profiles {
         let mode = recall(dir, &hosts);
         Self {
             selected: 0,
+            access: Default::default(),
             trusted: Default::default(),
             history: Default::default(),
             items: vec![Profile {
@@ -105,6 +108,13 @@ impl Profiles {
         Ok(book)
     }
     fn validate(&self) -> Result<(), String> {
+        if self
+            .access
+            .iter()
+            .any(|(i, map)| *i >= self.items.len() || map.values().any(|a| !a.valid()))
+        {
+            return Err("Acceso rápido no válido".into());
+        }
         if self.selected >= self.items.len() {
             return Err("Selección de perfil incorrecta".into());
         }
@@ -131,6 +141,27 @@ impl Profiles {
             }
         }
         Ok(())
+    }
+    pub fn access(&self) -> BTreeMap<Ipv4Addr, crate::access::Access> {
+        self.access.get(&self.selected).cloned().unwrap_or_default()
+    }
+    pub fn set_access(
+        &mut self,
+        dir: &Path,
+        ip: Ipv4Addr,
+        value: Option<crate::access::Access>,
+    ) -> Result<(), String> {
+        let mut next = self.clone();
+        let entries = next.access.entry(self.selected).or_default();
+        if let Some(value) = value {
+            if !self.active().hosts.values().any(|addr| *addr == ip) {
+                return Err("Dirección ajena al perfil".into());
+            }
+            entries.insert(ip, value);
+        } else {
+            entries.remove(&ip);
+        }
+        self.commit(dir, next)
     }
     pub fn certificates(&self) -> BTreeMap<Ipv4Addr, Certificate> {
         self.trusted

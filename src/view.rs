@@ -12,8 +12,10 @@ struct Trust {
     session: Rc<RefCell<std::collections::BTreeMap<Ipv4Addr, Certificate>>>,
 }
 
-pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf) -> WebView {
+pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf, ip: Ipv4Addr) -> WebView {
     let index = profiles.borrow().selected;
+    let access = profiles.borrow().access().remove(&ip);
+    let session = crate::access::session(&dir, access.as_ref());
     let trust = Trust {
         profiles,
         dir,
@@ -21,7 +23,7 @@ pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf) -> WebView {
         session: Default::default(),
     };
     let web = WebView::builder()
-        .network_session(&webkit6::NetworkSession::new_ephemeral())
+        .network_session(&session)
         .hexpand(true)
         .vexpand(true)
         .build();
@@ -48,6 +50,9 @@ pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf) -> WebView {
             guard.confirm(view, &uri, &cert, errors, true);
         }
     });
+    if let Some(access) = access {
+        crate::access::attach(&web, ip, access, trust.profiles.clone(), index);
+    }
     web.connect_load_failed_with_tls_errors(move |web, uri, cert, errors| {
         trust.confirm(web, uri, cert, errors, false)
     });
@@ -67,6 +72,29 @@ pub fn fingerprint(hash: &str) -> String {
         .join("\n")
 }
 
+fn digest(cert: &gtk::gio::TlsCertificate) -> Option<String> {
+    let der = cert.certificate()?;
+    let mut c = glib::Checksum::new(glib::ChecksumType::Sha256)?;
+    c.update(&der);
+    Some(c.string()?.to_string())
+}
+
+pub fn verified(web: &WebView, ip: Ipv4Addr, book: &Profiles) -> Option<String> {
+    if web.is_loading()
+        || web.root().is_none()
+        || !web.uri()?.starts_with(&format!("https://{ip}/"))
+    {
+        return None;
+    }
+    let (cert, errors) = web.tls_info()?;
+    let hash = digest(&cert)?;
+    (errors.is_empty()
+        || book
+            .certificates()
+            .get(&ip)
+            .is_some_and(|pin| matches(pin, &hash, errors)))
+    .then_some(hash)
+}
 fn can_remember(errors: Flags) -> bool {
     let allowed = Flags::BAD_IDENTITY | Flags::UNKNOWN_CA | Flags::EXPIRED | Flags::NOT_ACTIVATED;
     !errors.is_empty() && allowed.contains(errors)
@@ -106,15 +134,25 @@ impl Trust {
         if !self.active(host) {
             return false;
         }
-        let Some(der) = cert.certificate() else {
+        let Some(hash) = digest(cert) else {
             return false;
         };
-        let Some(hash) = glib::Checksum::new(glib::ChecksumType::Sha256).and_then(|mut c| {
-            c.update(&der);
-            c.string()
-        }) else {
-            return false;
-        };
+        if !web
+            .network_session()
+            .is_none_or(|session| session.is_ephemeral())
+            && let Some(access) = self.profiles.borrow().access().get(&host)
+            && (access.hash != hash
+                || !self
+                    .profiles
+                    .borrow()
+                    .certificates()
+                    .get(&host)
+                    .is_some_and(|pin| matches(pin, &hash, errors)))
+        {
+            web.stop_loading();
+            web.load_plain_text("Certificado distinto o sin confianza guardada. Olvida el acceso rápido de esta dirección y verifica su certificado antes de continuar.");
+            return true;
+        }
         let pin = Certificate {
             sha256: hash.to_string(),
             errors: errors.bits(),

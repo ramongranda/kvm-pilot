@@ -1,8 +1,10 @@
+mod access;
 mod config;
 mod dashboard;
 mod motion;
 mod preferences;
 mod routes;
+mod vault;
 mod view;
 
 use adw::{glib, gtk, prelude::*};
@@ -198,6 +200,15 @@ impl Pilot {
                 }
             });
         }
+        let quick = panel_button("Acceso rápido…", "dialog-password-symbolic");
+        self.profile_list.append(&quick);
+        let weak = Rc::downgrade(self);
+        quick.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.sidebar.set_show_sidebar(false);
+                access::dialog(&p);
+            }
+        });
         let certs = panel_button("Certificados…", "security-high-symbolic");
         self.profile_list.append(&certs);
         let weak = Rc::downgrade(self);
@@ -335,13 +346,19 @@ impl Pilot {
                     routes::median(&result[n]) as f64 / 1000.
                 );
                 st.mode = mode.clone();
+                if st.current != n
+                    && let Some(old) = st.web.take()
+                {
+                    self.stack.remove(&old);
+                }
                 st.current = n.into();
                 if !watch && self.remember(Some(&mode)).is_err() {
                     text.push_str(" · No se pudo guardar")
                 }
                 let profile = self.profile();
                 let web = st.web.get_or_insert_with(|| {
-                    let web = view::create(self.profiles.clone(), self.dir.clone());
+                    let web =
+                        view::create(self.profiles.clone(), self.dir.clone(), profile.hosts[n]);
                     self.stack.add_named(&web, Some("console"));
                     web
                 });
@@ -832,7 +849,11 @@ mod tests {
         wait_for(|| !pilot.state.borrow().busy);
         assert!(pilot.keep.is_active());
         assert!(pilot.profile().start);
-        let web = view::create(pilot.profiles.clone(), dir.clone());
+        let web = view::create(
+            pilot.profiles.clone(),
+            dir.clone(),
+            "192.0.2.1".parse().unwrap(),
+        );
         stack.add_named(&web, Some("console"));
         stack.set_visible_child_name("console");
         win.maximize();
@@ -887,6 +908,7 @@ mod tests {
         assert!(!pilot.motion.active());
         pilot.motion.menu.popdown();
         glib::MainContext::default().block_on(motion::exercise(&web));
+        glib::MainContext::default().block_on(access::exercise(&web, &dir));
         win.unmaximize();
         wait_for(|| !win.is_maximized());
         win.close();
