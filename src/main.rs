@@ -1,5 +1,6 @@
 mod config;
 mod dashboard;
+mod motion;
 mod preferences;
 mod routes;
 mod view;
@@ -119,6 +120,7 @@ struct Pilot {
     dashboard: dashboard::Dashboard,
     menu: gtk::MenuButton,
     ai: gtk::Button,
+    motion: motion::Motion,
     fullscreen: gtk::Button,
 }
 
@@ -186,6 +188,8 @@ impl Pilot {
         });
     }
     fn home(&self) {
+        self.motion.stop("Sesión cerrada.");
+        self.motion.menu.set_visible(false);
         let mut st = self.state.borrow_mut();
         if let Some(web) = st.web.take() {
             self.stack.remove(&web)
@@ -242,6 +246,11 @@ impl Pilot {
         }
         drop(st);
         if !watch {
+            if !mode.is_empty() {
+                self.motion
+                    .stop("Movimiento detenido al cambiar de conexión.");
+                self.motion.menu.set_sensitive(false);
+            }
             self.dashboard.busy(true);
             self.menu.set_sensitive(false);
             self.profile_menu.set_sensitive(false);
@@ -264,6 +273,7 @@ impl Pilot {
         });
     }
     fn finish(&self, mode: String, watch: bool, result: Results) {
+        self.motion.menu.set_sensitive(true);
         self.menu.set_sensitive(true);
         self.profile_menu.set_sensitive(true);
         self.dashboard.busy(false);
@@ -316,12 +326,14 @@ impl Pilot {
                     }
                     web.set_zoom_level(profile.zoom as f64 / 100.);
                 }
+                self.motion.prepare(profile.motion);
                 self.fullscreen.set_visible(true);
                 web.load_uri(&format!("https://{}/", profile.hosts[n]));
                 web.grab_focus();
             }
             st.failures = 0;
         } else if watch {
+            self.motion.stop("Conexión perdida.");
             st.failures = st.failures.saturating_add(1);
             text = "Sin respuesta · Reintentando…".into();
         }
@@ -380,6 +392,8 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     fullscreen.set_visible(false);
     fullscreen.set_tooltip_text(Some("Pantalla completa · F11 para salir"));
     header.pack_end(&fullscreen);
+    let motion = motion::Motion::new();
+    header.pack_end(&motion.menu);
     let ai = gtk::Button::with_label("Diagnóstico IA");
     let dashboard = dashboard::Dashboard::new(hosts, &keep, &ai, &stack);
     ai.set_sensitive(false);
@@ -396,8 +410,10 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
         dashboard,
         menu,
         ai,
+        motion,
         fullscreen,
     });
+    p.motion.bind(&p);
     p.profile_menu();
     p.dashboard.update(&profile);
     for name in std::iter::once(AUTO).chain(hosts.keys().map(String::as_str)) {
@@ -499,7 +515,17 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     // Reserve F11 locally even when the KVM web page captures keyboard input.
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    keys.connect_key_pressed(move |_, key, _, _| {
+    let weak = Rc::downgrade(&p);
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        if matches!(key, gtk::gdk::Key::M | gtk::gdk::Key::m)
+            && modifiers
+                .contains(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK)
+            && let Some(p) = weak.upgrade()
+            && p.motion.active()
+        {
+            p.motion.stop("Movimiento detenido.");
+            return glib::Propagation::Stop;
+        }
         if key == gtk::gdk::Key::F11 {
             action.activate(None);
             return glib::Propagation::Stop;
@@ -684,6 +710,28 @@ mod tests {
         });
         gtk::prelude::WidgetExt::activate_action(&win, "win.fullscreen", None).unwrap();
         wait_for(|| !win.is_fullscreen() && header.is_visible() && status.is_visible());
+        web.load_html(r#"<div id="stream-box"><div id="video-wrapper" style="width:400px;height:200px"><canvas></canvas></div></div>
+        <script>window.events=[];window.clicks=0;
+        document.getElementById('stream-box').addEventListener('mousemove',e=>{if(!e.isTrusted){events.push(e.clientX);e.preventDefault()}});
+        document.addEventListener('click',()=>clicks++);document.title='ready';</script>"#,Some("https://192.0.2.1/"));
+        wait_for(|| web.title().as_deref() == Some("ready") && !web.is_loading());
+        {
+            let mut state = pilot.state.borrow_mut();
+            state.web = Some(web.clone());
+            state.current = "NetBird".into();
+        }
+        pilot.motion.prepare(pilot.profile().motion);
+        pilot.motion.menu.popup();
+        let start = find(pilot.motion.menu.upcast_ref(), "Guardar e iniciar").unwrap();
+        start.emit_clicked();
+        wait_for(|| pilot.motion.menu.label().as_deref() == Some("Ratón activo"));
+        assert!(pilot.motion.active());
+        find(pilot.motion.menu.upcast_ref(), "Detener")
+            .unwrap()
+            .emit_clicked();
+        assert!(!pilot.motion.active());
+        pilot.motion.menu.popdown();
+        glib::MainContext::default().block_on(motion::exercise(&web));
         win.unmaximize();
         wait_for(|| !win.is_maximized());
         win.close();

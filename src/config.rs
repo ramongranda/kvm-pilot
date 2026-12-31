@@ -56,6 +56,8 @@ pub struct Profile {
     pub theme: u32,
     pub window: u32,
     pub zoom: u32,
+    #[serde(default)]
+    pub motion: crate::motion::Settings,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Certificate {
@@ -88,6 +90,7 @@ impl Profiles {
                 theme: 0,
                 window: 1,
                 zoom: 100,
+                motion: Default::default(),
             }],
         }
     }
@@ -118,10 +121,13 @@ impl Profiles {
                 || p.hosts.contains_key("")
                 || (p.mode != AUTO && !p.hosts.contains_key(&p.mode))
                 || p.theme > 2
+                || !p.motion.valid()
                 || p.window > 2
                 || !(50..=200).contains(&p.zoom)
             {
-                return Err("Revisa las rutas, el zoom y las preferencias de ventana.".into());
+                return Err(
+                    "Revisa las rutas, el zoom y las preferencias de ventana y ratón.".into(),
+                );
             }
         }
         Ok(())
@@ -278,5 +284,34 @@ fn remembered_certificates_are_scoped_and_revocable() {
     book.trust(&dir, ip, pin).unwrap();
     book.forget_certs(&dir).unwrap();
     assert!(Profiles::read(&dir).unwrap().certificates().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn motion_settings_are_per_profile_and_restore_from_history() {
+    let dir = std::env::temp_dir().join(format!("pilot-motion-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let mut book = Profiles::from_hosts(
+        &dir,
+        Hosts::from([("A".into(), "192.0.2.1".parse().unwrap())]),
+    );
+    let mut old = serde_json::to_value(&book).unwrap();
+    old["items"][0].as_object_mut().unwrap().remove("motion");
+    fs::write(dir.join("profiles.json"), old.to_string()).unwrap();
+    let mut second = Profiles::read(&dir).unwrap().active().clone();
+    assert_eq!(second.motion, crate::motion::Settings::default());
+    second.name = "B".into();
+    second.motion.seconds = 10;
+    second.motion.sweep = true;
+    book.store(&dir, second.clone(), true).unwrap();
+    second.motion.minutes = 60;
+    book.store(&dir, second.clone(), false).unwrap();
+    let mut book = Profiles::read(&dir).unwrap();
+    assert_eq!(book.active().motion.minutes, 60);
+    assert_eq!(book.previous()[0].motion.seconds, 10);
+    second.motion.seconds = 0;
+    assert!(book.store(&dir, second, false).is_err());
+    book.switch(&dir, 0).unwrap();
+    assert!(!book.active().motion.sweep);
     fs::remove_dir_all(dir).unwrap();
 }

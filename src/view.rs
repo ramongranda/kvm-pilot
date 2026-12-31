@@ -25,6 +25,7 @@ pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf) -> WebView {
         .hexpand(true)
         .vexpand(true)
         .build();
+    crate::motion::register(&web);
     if let Some(settings) = WebViewExt::settings(&web) {
         settings.set_enable_media_stream(true);
         settings.set_enable_webrtc(true);

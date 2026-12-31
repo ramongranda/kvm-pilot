@@ -41,6 +41,17 @@ En el primer cambio se crea `~/.config/kvm-pilot/profiles.json` con permisos de 
 - Durante la sesión integrada se mide la portada cada diez segundos. Tras un fallo se intenta recuperar la ruta en la ronda siguiente. En modo automático se vuelven a comparar las rutas. Recuperar la página puede requerir autenticarse otra vez. El monitor no detecta un vídeo congelado si la web responde.
 - El selector mide las rutas al abrirse. El botón de actualización repite la medición sin iniciar sesión. **Diagnóstico IA** envía solo las series de tiempos y recuentos a Ollama en 127.0.0.1:11434 mediante curl. Es opcional y requiere el modelo qwen2.5:3b. No analiza imágenes ni realiza acciones.
 
+## Movimiento automático del ratón remoto
+
+Con una sesión abierta, selecciona el modo de ratón absoluto en el GL-KVM. Abre **Ratón** en la cabecera de KVM Pilot, escoge los ajustes y pulsa **Guardar e iniciar**. La aplicación recuerda los valores en el perfil y su historial. Cada sesión comienza con el movimiento desactivado.
+
+- **Mínimo** alterna entre dos posiciones separadas por dos píxeles del visor. Usa como referencia la última posición manual dentro de la imagen desde la activación o, si todavía no la hay, el centro. El primer movimiento puede desplazar el puntero al centro.
+- **Recorrido** sigue ocho posiciones de una elipse en la zona central, una por intervalo.
+- El intervalo es de 5 a 300 segundos y la duración de 1 a 480 minutos. La entrada manual en el visor reinicia la espera. La duración incluye las pausas.
+- Pulsa **Ratón activo → Detener** o **Ctrl + Mayús + M** dentro de la ventana, incluso a pantalla completa. El cambio de ruta o perfil, la pérdida de conexión detectada y el cierre del visor detienen el movimiento. El límite de tiempo detiene el movimiento y mantiene la sesión abierta.
+
+El control envía solo eventos de movimiento al área de vídeo de la consola web del GL-KVM. No genera clics ni teclas, no mueve el cursor de Ubuntu y no cambia el interruptor Mouse Jiggle del dispositivo. Si ese interruptor está activo, sigue funcionando de forma independiente. La compatibilidad depende de la estructura del visor del firmware y del modo absoluto. El indicador refleja el estado del temporizador local, sin confirmación del ordenador remoto.
+
 ## Seguridad
 
 Las sondas leen hasta 8 KiB de la portada sin cookies ni credenciales y sin validar el certificado. El título GLKVM permite detectar el servicio pero no demuestra su identidad. El visor usa una sesión efímera independiente y acepta automáticamente los certificados válidos. Si hay un error TLS, contrasta la huella SHA-256 con una referencia de confianza antes de continuar.

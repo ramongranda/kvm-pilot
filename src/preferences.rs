@@ -10,7 +10,7 @@ pub fn theme(index: u32) {
     };
     adw::StyleManager::default().set_color_scheme(scheme);
 }
-fn field(grid: &gtk::Grid, index: i32, label: &str, widget: &impl IsA<gtk::Widget>) {
+pub(crate) fn field(grid: &gtk::Grid, index: i32, label: &str, widget: &impl IsA<gtk::Widget>) {
     let title = gtk::Label::new(Some(label));
     title.set_xalign(0.);
     widget.set_hexpand(true);
@@ -129,6 +129,7 @@ fn editor(p: &Rc<Pilot>, new: bool, current: Profile) {
             theme: theme.selected(),
             window: window.selected(),
             zoom: zoom.value_as_int() as u32,
+            motion: current.motion,
         };
         let result = p.profiles.borrow_mut().store(&p.dir, profile, new);
         if let Err(e) = result {
@@ -185,11 +186,12 @@ pub fn history(p: &Rc<Pilot>) {
             "Inicio manual"
         };
         let label = format!(
-            "{} · {} · {}\n{theme} · {window} · {} % · {startup}",
+            "{} · {} · {}\n{theme} · {window} · {} % · {startup}\nRatón · {}",
             i + 1,
             past.name,
             past.mode,
-            past.zoom
+            past.zoom,
+            past.motion.description()
         );
         let b = gtk::Button::with_label(&label);
         list.append(&b);
