@@ -76,6 +76,10 @@ Cada IP se confirma de forma independiente, aunque varias rutas lleven al mismo 
 
 **Olvidar acceso** elimina la contraseña del llavero y los datos locales de la dirección seleccionada. Para revocar la sesión en el servidor, cierra sesión en el propio KVM. Si cambia un certificado con errores y tenías una sesión persistente, olvida el acceso antes de verificar la nueva huella. Las preferencias de acceso se mantienen fuera del historial de perfiles.
 
+## Hoja de ruta
+
+[Plan de KVM Pilot Auth](plans/kvm-pilot-auth.md) para aprobar solicitudes desde Android y evaluar iOS más adelante. Función pendiente de desarrollo.
+
 ## Verificación
 
 ```sh
