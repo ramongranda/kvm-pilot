@@ -448,9 +448,10 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
     outer.append(&viewer);
     let restore = gtk::Button::builder()
         .icon_name("view-restore-symbolic")
-        .tooltip_text("Salir de pantalla completa · F11")
+        .tooltip_text("Restaurar KVM Pilot · F11")
         .action_name("win.fullscreen")
-        .halign(gtk::Align::Center)
+        .halign(gtk::Align::Start)
+        .margin_start(12)
         .valign(gtk::Align::Start)
         .margin_top(8)
         .visible(false)
@@ -600,7 +601,7 @@ fn setup(win: &gtk::ApplicationWindow, dir: PathBuf, profiles: config::Profiles)
             });
         }
     });
-    // Follow the compositor, including fullscreen changes requested by WebKit.
+    // Only the native window controls the Pilot overlay.
     let status = p.status.clone();
     let weak = Rc::downgrade(&p);
     win.connect_fullscreened_notify(move |window| {
@@ -858,6 +859,28 @@ mod tests {
         stack.set_visible_child_name("console");
         win.maximize();
         wait_for(|| win.is_maximized());
+        web.load_html(
+            "<title>ready</title><div id='video'>Video</div>",
+            Some("https://192.0.2.1/"),
+        );
+        wait_for(|| web.title().as_deref() == Some("ready") && !web.is_loading());
+        let run = |js: &str| {
+            glib::MainContext::default()
+                .block_on(web.evaluate_javascript_future(js, None, None))
+                .unwrap()
+        };
+        let expand = || {
+            run(
+                "document.getElementById('video').requestFullscreen().then(()=>document.title='expanded',e=>document.title='failed');void 0",
+            );
+            wait_for(|| matches!(web.title().as_deref(), Some("expanded" | "failed")));
+            assert_eq!(web.title().as_deref(), Some("expanded"));
+            assert!(run("!!document.fullscreenElement").to_boolean());
+        };
+        expand();
+        assert!(!win.is_fullscreen() && header.is_visible());
+        hover(0.);
+        assert!(!restore.is_visible());
         pilot.menu.set_active(true);
         assert!(pilot.sidebar.shows_sidebar());
         gtk::prelude::WidgetExt::activate_action(&win, "win.fullscreen", None).unwrap();
@@ -870,6 +893,11 @@ mod tests {
                 && web.width() == win.width()
                 && web.width() > 0
         });
+        assert_eq!(restore.halign(), gtk::Align::Start);
+        run("document.exitFullscreen().then(()=>document.title='restored');void 0");
+        wait_for(|| web.title().as_deref() == Some("restored"));
+        assert!(win.is_fullscreen());
+        expand();
         hover(1.);
         assert!(restore.is_visible());
         wait_for(|| {
@@ -886,6 +914,10 @@ mod tests {
         restore.emit_clicked();
         wait_for(|| !win.is_fullscreen() && header.is_visible() && status.is_visible());
         assert!(!restore.is_visible());
+        assert!(run("!!document.fullscreenElement").to_boolean());
+        run("document.exitFullscreen().then(()=>document.title='restored');void 0");
+        wait_for(|| web.title().as_deref() == Some("restored"));
+        assert!(!win.is_fullscreen());
         web.load_html(r#"<div id="stream-box"><div id="video-wrapper" style="width:400px;height:200px"><canvas></canvas></div></div>
         <script>window.events=[];window.clicks=0;
         document.getElementById('stream-box').addEventListener('mousemove',e=>{if(!e.isTrusted){events.push(e.clientX);e.preventDefault()}});

@@ -27,6 +27,9 @@ pub fn create(profiles: Rc<RefCell<Profiles>>, dir: PathBuf, ip: Ipv4Addr) -> We
         .hexpand(true)
         .vexpand(true)
         .build();
+    // Keep HTML fullscreen inside the viewer. GTK fullscreen belongs to Pilot.
+    web.connect_enter_fullscreen(|_| true);
+    web.connect_leave_fullscreen(|_| true);
     crate::motion::register(&web);
     if let Some(settings) = WebViewExt::settings(&web) {
         settings.set_enable_media_stream(true);
